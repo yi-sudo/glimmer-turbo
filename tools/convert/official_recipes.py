@@ -829,16 +829,10 @@ def glm5next_fp4_local(model, recipe, sources):
                 )
 
 
-def glimmer_1_5_nvfp4(model, recipe, sources):
-    """Preserve Muse Glimmer 1.5's published NVFP4/MXFP8 words; BF16 for everything else.
-
-    Native `nvfp4_mul` codes and scales are imported unchanged: text attention, text MLP, the
-    zero-padded output head, Vision `fc1` and the DFlash2 projections. Vision MXFP8 is imported
-    unchanged. Only the text MLP carries the checkpoint's static `input_scale` (`AllowA4`); every
-    other projection is `A16Only`. The token embedding is exact BF16 (see `glimmer.py`).
-    """
+def _glimmer_native(model, recipe):
+    """Native words, placement and provenance shared by both Glimmer recipes (see below)."""
     if model.config["architectures"] != ["MuseGlimmerForCausalLM"]:
-        raise ValueError("glimmer_1_5_nvfp4 requires Glimmer mathematics")
+        raise ValueError("the Glimmer recipes require Glimmer mathematics")
     recipe.provenance.update(
         mapping="muse_glimmer_1_5",
         source_representation="modelopt_mixed_precision_native",
@@ -867,11 +861,55 @@ def glimmer_1_5_nvfp4(model, recipe, sources):
         recipe.place("vision/*", (1,))
     if "dflash2" in model.components:
         recipe.place("dflash2/*", (2,))
+
+
+def glimmer_1_5_nvfp4(model, recipe, sources):
+    """Preserve Muse Glimmer 1.5's published NVFP4/MXFP8 words; BF16 for everything else.
+
+    Native `nvfp4_mul` codes and scales are imported unchanged: text attention, text MLP, the
+    zero-padded output head, Vision `fc1` and the DFlash2 projections. Vision MXFP8 is imported
+    unchanged. Only the text MLP carries the checkpoint's static `input_scale` (`AllowA4`); every
+    other projection is `A16Only`. The token embedding is exact BF16 (see `glimmer.py`). The drafter
+    `context_key`/`context_value` bindings share the storage of `key`/`value`.
+    """
+    _glimmer_native(model, recipe)
+    if "dflash2" in model.components:
         layers = model.components["dflash2"]["config"]["num_hidden_layers"]
         for layer in range(layers):
             prefix = f"dflash2/layers/{layer}/attention/"
             for role in ("key", "value"):
                 recipe.share(prefix + "context_" + role, prefix + role)
+
+
+# DFlash2 projections whose ops accept only Q8_G32_FP16: the fused dynamic-conv finishing step
+# (`linear_dynamic_grouped_conv_add`: o_proj and down_proj) and `context_kv_materialize` (the
+# context key/value projections). Everything else in the drafter keeps its native NVFP4 words.
+_GLIMMER_DRAFT_Q8 = (
+    "/attention/output",
+    "/attention/context_key",
+    "/attention/context_value",
+    "/mlp/down",
+)
+
+
+def glimmer_1_5_nvfp4_v2(model, recipe, sources):
+    """`glimmer_1_5_nvfp4` with the DFlash2 projections the Q8-only drafter ops consume in Q8.
+
+    The drafter `o_proj`, `down_proj` and the context key/value projections are dequantized from
+    their published NVFP4 words (fp4 x block scale x `weight_scale_2`) and requantized to
+    `q8_g32_fp16` (row split, group 32, FP16 scales) with the shared grouped-MSE quantizer, the same
+    path the Qwen drafters use. The fused `query`/`key`/`value` stays native NVFP4 (it feeds
+    `linear_split`), so `context_key`/`context_value` are no longer aliases of `key`/`value` but
+    distinct Q8 parameters. Use `--device cuda` for the quantizer; the CPU path is exact but slow.
+    """
+    _glimmer_native(model, recipe)
+    recipe.provenance.update(
+        drafter_q8_projections="o_proj,down_proj,context_key,context_value",
+        drafter_q8_method="dequantize_nvfp4_then_grouped_mse_q8_g32_fp16",
+    )
+    for name in model.parameters:
+        if name.startswith("dflash2/layers/") and name.endswith(_GLIMMER_DRAFT_Q8):
+            _assign(recipe, name, Q8)
 
 
 def inkling2(model, recipe, sources):
@@ -945,6 +983,7 @@ def inkling2(model, recipe, sources):
 
 RECIPES = {
     "glimmer_1_5_nvfp4": glimmer_1_5_nvfp4,
+    "glimmer_1_5_nvfp4_v2": glimmer_1_5_nvfp4_v2,
     "glm5next": glm5next,
     "glm5next_fp4_local": glm5next_fp4_local,
     "inkling2": inkling2,

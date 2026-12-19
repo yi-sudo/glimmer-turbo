@@ -48,6 +48,7 @@ The built-in recipes are ordinary Python functions in
 | `glm5next` | NVIDIA NVFP4 Main experts/dense MLP, Q8 KDA and MLA output/shared projections, block-FP8 MTP experts; BF16 Main head, embedding and Vision | None; NVIDIA checkpoint is the primary source |
 | `glm5next_fp4_local` | Native multiplier NVFP4/CSF, MXFP8 and block-FP8 with FP32 scales; retained floating-point parameters | None; NVIDIA FP4 Local checkpoint is the primary source |
 | `glimmer_1_5_nvfp4` | Native `nvfp4_mul` attention/MLP/Vision `fc1`/DFlash2 projections and a zero-padded `nvfp4_mul` head, native `mxfp8` Vision, exact BF16 embedding with a config multiplier; BF16 norms, biases and Vision adapter | `dflash2` companion (optional; `--source dflash2=PATH`) |
+| `glimmer_1_5_nvfp4_v2` | `glimmer_1_5_nvfp4` with the DFlash2 `o_proj`, `down_proj` and context key/value projections requantized to `q8_g32_fp16` (dequantized from the published NVFP4 words; use `--device cuda`) | `dflash2` companion (optional; the Q8 change applies when present) |
 | `inkling2` | Native `nvfp4_mul` (layers 0–19) and `mxfp8` (layers 20–23) routed MoE experts; BF16/FP32 backbone, PE-Lang Vision and 3-layer DSpark | None (`mtp.safetensors` from `--model` or `--source dspark=PATH`) |
 
 These names select conversion choices. Runtime execution is selected from the architecture,
@@ -262,11 +263,31 @@ and Glimmer ships no other speculative backend.
   `query_norm` and `key_norm`). The four per-layer decoder norms keep their raw weights; the
   engine applies `1 + w`.
 * Attention weights are fused as `[query, key, gate, value]` (they share one
-  `weight_scale_2`), MLP `gate` and `up` as one parent. The DFlash2 `key`/`value`
+  `weight_scale_2`), MLP `gate` and `up` as one parent. In `glimmer_1_5_nvfp4` the DFlash2 `key`/`value`
   and `context_key`/`context_value` bindings share storage, and the draft reuses the text
   embedding and head bindings.
 * Tokenizer, chat template and processor files come from the primary checkpoint unchanged.
   The Vision component is stored but is not read by engines that do not enable Vision.
+* Vision follows the engine's contract (both recipes). The adapter `vision/merger/fc1`
+  columns are gathered from the checkpoint's channel-major pixel-shuffle order (`d * 4 + j`)
+  into token-major order (`j * 1536 + d`) and the Vision configuration declares
+  `merger_input_order: token_major`; the gather is exact BF16. The weightless post-projection
+  RMSNorm is the stored all-ones BF16 tensor `vision/output_norm_weight` (width = text hidden
+  size). `use_ij_pos_encoding` (required boolean) and `video_compression_ratio` are forwarded from
+  the checkpoint's `vision_config`.
+
+#### `glimmer_1_5_nvfp4_v2`: Q8 drafter projections
+
+The DFlash2 ops `linear_dynamic_grouped_conv_add` (`o_proj`, `down_proj`) and
+`context_kv_materialize` (context key/value) accept only `Q8_G32_FP16`. The `_v2` recipe
+dequantizes those four projections per drafter layer from the published NVFP4 words
+(`fp4 * block_scale * weight_scale_2`) and requantizes them with the shared grouped-MSE
+quantizer (`q8_g32_fp16`, row split, group 32, FP16 scales). Every other parameter keeps its
+`glimmer_1_5_nvfp4` words bit for bit. The fused drafter `query`/`key`/`value` projection stays
+NVFP4 (it feeds `linear_split`), so `context_key`/`context_value` are no longer aliases of
+`key`/`value`: the checkpoint's K/V weights are stored twice, once as NVFP4 in the fused parent
+and once as separate Q8 objects. The grouped-MSE search is exact but slow on CPU; run it with
+`--device cuda`.
 
 ## Conversion resources
 

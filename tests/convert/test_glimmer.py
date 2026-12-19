@@ -10,6 +10,7 @@ import torch
 from tools.artifact.codecs.direct import decode_direct
 from tools.artifact.codecs.mxfp8 import decode_mxfp8_words
 from tools.artifact.codecs.nvfp4 import decode_nvfp4_words
+from tools.artifact.codecs.row_split import dequantize_row_split
 from tools.artifact.reader import Artifact
 from tools.artifact.schema import binding_parts
 from tools.convert.__main__ import main as convert_main
@@ -322,3 +323,193 @@ def test_recipe_rejects_other_architectures(tmp_path):
 
     with pytest.raises(ValueError, match="Glimmer"):
         RECIPES["glimmer_1_5_nvfp4"](Fake(), None, {})
+
+
+# --------------------------------------------------------------------------------------------
+# v2: Vision contract and Q8 drafter projections
+# --------------------------------------------------------------------------------------------
+
+CHANGED_BY_V2 = (
+    "/attention/output",
+    "/attention/context_key",
+    "/attention/context_value",
+    "/mlp/down",
+)
+
+
+def convert(tmp_path, base, draft, recipe, name, components="text,vision,dflash2"):
+    torch.set_num_threads(1)
+    output = tmp_path / name
+    convert_main(
+        [
+            "--model", str(base.path),
+            "--recipe", recipe,
+            "--source", f"dflash2={draft.path}",
+            "--components", components,
+            "--name", name,
+            "--out", str(output),
+            "--device", "cpu",
+            "--rows-per-chunk", "128",
+        ]
+    )  # fmt: skip
+    return output
+
+
+def nvfp4_dequant(store, prefix, n, k):
+    """Exact (fp4 x block scale x weight_scale_2) values, FP64."""
+    codes = store.read_flat(prefix + ".weight").reshape(n, k // 2)
+    scales = store.read_flat(prefix + ".weight_scale").view(torch.uint8).reshape(n, k // 16)
+    multiplier = store.read_flat(prefix + ".weight_scale_2").double().item()
+    return products(codes, scales, k).double() * multiplier
+
+
+def q8_decode_independent(data, n, k):
+    """Row-split Q8_G32_FP16 decoded from the documented byte layout, not from the codec."""
+    groups = k // 32
+    assert k % 128 == 0
+    scale_offset = (n * k + 255) // 256 * 256
+    assert len(data) == scale_offset + n * groups * 2
+    codes = torch.frombuffer(bytearray(data[: n * k]), dtype=torch.int8).reshape(n, groups, 32)
+    scales = torch.frombuffer(bytearray(data[scale_offset:]), dtype=torch.float16).reshape(n, groups)
+    return (codes.float() * scales.float().unsqueeze(-1)).reshape(n, k)
+
+
+def test_vision_config_forwards_flags_and_declares_token_major(sources):
+    from copy import deepcopy
+
+    from tools.convert.glimmer import text_config, vision_config
+
+    base, _ = sources
+    text = text_config(base.config)
+    config = vision_config(base.config, text)
+    assert config["merger_input_order"] == "token_major"
+    assert config["use_ij_pos_encoding"] is True
+    assert config["video_compression_ratio"] == 4
+    assert config["output_width"] == text["hidden_size"]
+    for value in (True, False):
+        changed = deepcopy(base.config)
+        changed["vision_config"]["use_ij_pos_encoding"] = value
+        assert vision_config(changed, text)["use_ij_pos_encoding"] is value
+    for bad in (None, 1, "true"):
+        changed = deepcopy(base.config)
+        changed["vision_config"]["use_ij_pos_encoding"] = bad
+        with pytest.raises(ValueError, match="use_ij_pos_encoding"):
+            vision_config(changed, text)
+    missing = deepcopy(base.config)
+    del missing["vision_config"]["use_ij_pos_encoding"]
+    with pytest.raises(ValueError, match="use_ij_pos_encoding"):
+        vision_config(missing, text)
+
+
+def test_token_major_columns_is_an_exact_gather():
+    from tools.convert.glimmer import token_major_columns
+    from tools.convert.sources.logical import array_source
+
+    n, width, m = 5, 6, 4
+    w = torch.arange(n * width * m, dtype=torch.float32).reshape(n, width * m)
+    out = token_major_columns(array_source(w, "w"), m, "w")
+    assert out.shape == w.shape
+    got = out.rows(0, n)
+    for j in range(m):
+        for d in range(width):
+            assert torch.equal(got[:, j * width + d], w[:, d * m + j])
+    # Partial reads agree with the whole, and the inverse permutation restores the source.
+    flat = out.values()
+    assert torch.equal(out.values(7, 31), flat[7:31])
+    assert torch.equal(got.reshape(n, m, width).permute(0, 2, 1).reshape(n, width * m), w)
+    with pytest.raises(ValueError, match="multiple"):
+        token_major_columns(array_source(torch.zeros(2, 10), "w"), 4, "w")
+
+
+def test_vision_contract_in_the_artifact(tmp_path, sources):
+    base, draft = sources
+    output = convert(tmp_path, base, draft, "glimmer_1_5_nvfp4", "vision.ninfer", "text,vision")
+    with Artifact(output) as art:
+        config = art.directory.components["vision"]["config"]
+        assert config["merger_input_order"] == "token_major"
+        assert config["use_ij_pos_encoding"] is True
+        assert config["video_compression_ratio"] == 4
+        source = base.read_flat("model.vision_adapter.fc1.weight").reshape(128, 4 * 128)
+        stored = read(art, "vision/merger/fc1").reshape(128, 4 * 128)
+        assert stored.dtype == torch.bfloat16
+        assert not torch.equal(stored, source)
+        for j in range(4):
+            for d in range(128):
+                assert torch.equal(stored[:, j * 128 + d], source[:, d * 4 + j])
+        # The inverse permutation restores the checkpoint exactly.
+        restored = stored.reshape(128, 4, 128).permute(0, 2, 1).reshape(128, 4 * 128)
+        assert torch.equal(restored, source)
+        norm = read(art, "vision/output_norm_weight")
+        assert norm.dtype == torch.bfloat16 and norm.numel() == 128 and bool((norm == 1).all())
+        assert art.object(parts(art, "vision/output_norm_weight")[0][0]).shape == (128,)
+        for name in ("vision/merger/fc2", "vision/merger/projection"):
+            assert torch.equal(
+                read(art, name), base.read_flat(
+                    {"vision/merger/fc2": "model.vision_adapter.fc2.weight",
+                     "vision/merger/projection": "model.vision_projection.weight"}[name]
+                )
+            )  # fmt: skip
+        uses = {(u["parameter"], u["input"]) for u in art.directory.uses}
+        assert ("vision/merger/fc1", "vision/merger/input") in uses
+        # The weightless norm has no mathematical use: it is a direct tensor.
+        assert not [u for u in uses if u[0] == "vision/output_norm_weight"]
+
+
+def test_v2_recipe_requantizes_only_the_q8_only_drafter_projections(tmp_path, sources):
+    base, draft = sources
+    v1 = convert(tmp_path, base, draft, "glimmer_1_5_nvfp4", "v1.ninfer")
+    v2 = convert(tmp_path, base, draft, "glimmer_1_5_nvfp4_v2", "v2.ninfer")
+    with Artifact(v1) as a, Artifact(v2) as b:
+        changed = {
+            f"dflash2/layers/{i}{suffix}"
+            for i in range(2)
+            for suffix in CHANGED_BY_V2
+        }
+        assert set(a.directory.bindings) == set(b.directory.bindings)
+        # --- every other parameter is bit-identical to v1 ------------------------------------
+        same = 0
+        for name in a.directory.bindings:
+            if name in changed:
+                continue
+            x, y = read(a, name), read(b, name)
+            x, y = (x, y) if isinstance(x, tuple) else ((x,), (y,))
+            assert len(x) == len(y) and all(torch.equal(p, q) for p, q in zip(x, y)), name
+            same += 1
+        assert same == len(a.directory.bindings) - len(changed)
+        # --- the changed ones are Q8 row-split and close to the dequantized NVFP4 source ------
+        sources_of = {
+            "/attention/output": ("self_attn.o_proj", 128, 128),
+            "/attention/context_key": ("self_attn.k_proj", 128, 128),
+            "/attention/context_value": ("self_attn.v_proj", 128, 128),
+            "/mlp/down": ("mlp.down_proj", 128, 128),
+        }
+        for i in range(2):
+            for suffix, (field, n, k) in sources_of.items():
+                name = f"dflash2/layers/{i}{suffix}"
+                (object_id, first, last), = parts(b, name)
+                obj = b.object(object_id)
+                assert obj.format == "q8_g32_fp16" and obj.shape == (n, k)
+                assert (first, last) == (0, n * k)
+                data = b.read_object(object_id)
+                reference = nvfp4_dequant(draft, f"layers.{i}.{field}", n, k)
+                decoded = dequantize_row_split(data, "q8_g32_fp16", (n, k), dtype=torch.float32)
+                independent = q8_decode_independent(data, n, k)
+                assert torch.equal(decoded, independent), name
+                error = (independent.double() - reference).norm() / reference.norm()
+                assert 0 < error < 0.01, (name, error)
+                # Q8 is a distinct object from the NVFP4 words that stay in the fused parent.
+                uses = {u["input"]: u["activation_policy"] for u in b.directory.uses if u["parameter"] == name}
+                assert set(uses.values()) == {"A16Only"}
+        for i in range(2):
+            d = f"dflash2/layers/{i}/attention/"
+            for role in ("key", "value"):
+                assert b.directory.bindings[d + "context_" + role] != b.directory.bindings[d + role]
+                assert b.object(parts(b, d + role)[0][0]).format == "nvfp4_mul"
+                assert a.directory.bindings[d + "context_" + role] == a.directory.bindings[d + role]
+            q, k, v = (parts(b, d + r)[0] for r in ("query", "key", "value"))
+            assert q[0] == k[0] == v[0]  # query/key/value stay one fused NVFP4 parent
+            assert parts(b, f"dflash2/layers/{i}/mlp/gate")[0][0] == parts(b, f"dflash2/layers/{i}/mlp/up")[0][0]
+            assert b.object(parts(b, f"dflash2/layers/{i}/mlp/gate")[0][0]).format == "nvfp4_mul"
+        assert b.object(parts(b, "dflash2/feature_projection")[0][0]).format == "nvfp4_mul"
+        formats = Counter(getattr(o, "format", None) for o in b.objects)
+        assert formats["q8_g32_fp16"] == 8
