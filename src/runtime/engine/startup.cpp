@@ -5,6 +5,7 @@
 #include "models/qwen4/startup.h"
 #include "models/glm5next/startup.h"
 #include "models/inkling2/startup.h"
+#include "models/glimmer/startup.h"
 #include "runtime/engine/prepared_startup.inl"
 #if NINFER_ENABLE_DISTRIBUTED
 #    include "runtime/engine/distributed_startup.inl"
@@ -103,6 +104,10 @@ ConstructedModel construct_model(EngineOptions& options) {
     case models::Architecture::Inkling2: {
         auto built =
             detail::build_prepared_local_model<models::inkling2::Startup>(reader, options, start);
+        return {std::move(built.instance), std::move(built.load), std::move(built.context_cost)};
+    }
+    case models::Architecture::Glimmer: {
+        auto built = detail::build_local_model<models::glimmer::Startup>(reader, options, start);
         return {std::move(built.instance), std::move(built.load), std::move(built.context_cost)};
     }
     case models::Architecture::Qwen4: {
