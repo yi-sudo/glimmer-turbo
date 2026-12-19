@@ -21,6 +21,8 @@ Architecture resolve_architecture(std::string_view architecture, std::string_vie
         return Architecture::Glm5Next;
     if (architecture == "Inkling2ForCausalLM" && model_type == "inkling2_text")
         return Architecture::Inkling2;
+    if (architecture == "MuseGlimmerForCausalLM" && model_type == "muse_glimmer_text")
+        return Architecture::Glimmer;
     auto family = architecture;
     if (family.ends_with("ForCausalLM") || family.ends_with("ForConditionalGeneration")) {
         family    = family.substr(0, family.rfind("For"));
@@ -47,6 +49,8 @@ std::string_view architecture_name(Architecture architecture) noexcept {
         return "Glm5NextForCausalLM";
     case Architecture::Inkling2:
         return "Inkling2ForCausalLM";
+    case Architecture::Glimmer:
+        return "MuseGlimmerForCausalLM";
     case Architecture::Qwen4:
         return "Qwen4ForCausalLM";
     case Architecture::Qwen3_5:

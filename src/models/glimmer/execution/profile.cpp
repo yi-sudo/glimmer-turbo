@@ -1,0 +1,99 @@
+#include "models/glimmer/execution/profile.h"
+
+#include "models/glimmer/definition.h"
+#include "ninfer/ops/weight_input.h"
+
+#include <algorithm>
+#include <stdexcept>
+
+namespace ninfer::models::glimmer::execution {
+namespace {
+
+std::int32_t dimension(std::uint64_t n) {
+    if (!n || n > INT32_MAX) throw std::invalid_argument("execution profile exceeds int32");
+    return static_cast<std::int32_t>(n);
+}
+
+class Describe {
+public:
+    explicit Describe(const ModelDefinition& plan) : plan_(plan) {}
+
+    template <class Id>
+    ops::LinearProfile linear(Id id) const {
+        const auto input = plan_.input(id);
+        return ops::describe_linear_weight({&input, 1});
+    }
+
+    DenseProfile dense(const DenseWeights& w) const {
+        const std::array inputs{plan_.input(w.gate), plan_.input(w.up)};
+        return {ops::describe_linear_weight(inputs), linear(w.down)};
+    }
+
+    BlockProfile block(const BlockWeights& w) const {
+        const auto& a = w.attention;
+        const std::array inputs{plan_.input(a.query), plan_.input(a.key), plan_.input(a.gate),
+                                plan_.input(a.value)};
+        const std::array rows{
+            dimension(inputs[0].weight.shape[0]), dimension(inputs[1].weight.shape[0]),
+            dimension(inputs[2].weight.shape[0]), dimension(inputs[3].weight.shape[0])};
+        return BlockProfile{
+            AttentionProfile{ops::describe_projection_weights(inputs), rows, linear(a.output)},
+            dense(w.ffn)};
+    }
+
+    qwen::VisionProfile vision(const qwen::VisionWeights& weights) const {
+        return qwen::describe_vision(weights, [&](WeightId id) { return plan_.input(id); });
+    }
+
+    DraftProfile draft(const dflash::Weights& w) const {
+        DraftProfile out;
+        out.feature_projection = linear(w.feature_projection);
+        out.output_head        = linear(w.output_head_use);
+        const auto& config     = *plan_.config().draft;
+        if (config.dflash2) {
+            const auto key              = linear(w.layers.front().attention.context_key);
+            out.context_materialization = ops::ContextKVMaterializeProfile{
+                key.k,
+                dimension(config.attention.head_dim),
+                dimension(config.attention.num_key_value_heads),
+                static_cast<std::uint32_t>(config.sliding_window.value_or(0)),
+                key.qtype,
+                config.rms_norm_eps,
+                config.rope_theta};
+        }
+        for (const auto& layer : w.layers) {
+            out.layers.push_back({linear(layer.attention.output), dense(layer.mlp)});
+        }
+        if (w.selector) out.selector = SelectorProfile{linear(w.selector->hidden_projection)};
+        return out;
+    }
+
+private:
+    const ModelDefinition& plan_;
+};
+
+std::shared_ptr<const ModelProfile> describe_model_impl(const ModelDefinition& plan) {
+    auto out                 = std::make_shared<ModelProfile>();
+    out->config              = plan.config();
+    out->options             = plan.options();
+    out->public_tokens       = plan.resources().text.public_token_count;
+    out->control_token_limit = plan.resources().text.control_tokens->size();
+    const Describe describe(plan);
+    const auto& w         = plan.weights();
+    out->text.output_head = describe.linear(w.text.output_head_use);
+    for (const auto& layer : w.text.layers) out->text.layers.push_back(describe.block(layer));
+    if (w.vision) out->vision = describe.vision(*w.vision);
+    if (w.draft) out->draft = describe.draft(*w.draft);
+    if (w.proposal)
+        out->proposal = ProposalProfile{describe.linear(w.proposal->head), w.proposal->rows};
+    return out;
+}
+
+} // namespace
+
+std::shared_ptr<const ModelProfile> describe_model(const ModelDefinition& source) {
+    return describe_model_impl(source);
+}
+
+
+} // namespace ninfer::models::glimmer::execution
