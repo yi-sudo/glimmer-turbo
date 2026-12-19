@@ -209,6 +209,8 @@ int run_profile(int hidden, int input_rows, std::span<const std::pair<int, int>>
         std::iota(rows.begin(), rows.end(), 0);
     } else {
         rows.assign(kLegacySampledRows.begin(), kLegacySampledRows.end());
+        if (hidden == 6656) // rows beyond 5119: tile ends of 64/128/256-row blocks up to H-1
+            rows.insert(rows.end(), {5120, 5632, 6143, 6144, 6400, 6527, 6528, 6655});
     }
     const std::vector<float> activation = make_activation(input_rows, max_columns);
     std::vector<std::uint16_t> activation_bits(activation.size());
@@ -342,7 +344,9 @@ int verify_geometry_rejection() {
 
 int verify_workspace_queries() {
     int failures = 0;
-    for (auto args : std::array<std::array<int, 6>, 7>{{{2048, 4096, 2, 16, 1, 16},
+    for (auto args : std::array<std::array<int, 6>, 9>{{{6656, 2048, 2, 16, 1, 16},
+                                                        {6656, 17408, 2, 16, 1, 16},
+                                                        {2048, 4096, 2, 16, 1, 16},
                                                         {2048, 17408, 2, 16, 1, 16},
                                                         {5120, 2048, 2, 16, 1, 16},
                                                         {4096, 6144, 2, 16, 1, 16},
@@ -371,7 +375,9 @@ void add_linear_conv_add_cases(ninfer::test::OpSuite& suite) {
     suite.add("linear_conv_add/h2048/geometry-rejection", verify_geometry_rejection);
     suite.add("linear_conv_add/workspace-queries", verify_workspace_queries);
     for (auto [hidden, input_rows] :
-         {std::pair{5120, 4096}, {5120, 17408}, {2048, 2048}, {2048, 6144}}) {
+         {std::pair{5120, 4096}, {5120, 17408}, {2048, 2048}, {2048, 6144},
+          // Glimmer 1.5 DFlash-2 drafter o_proj / down_proj.
+          {6656, 4096}, {6656, 19968}}) {
         std::vector<std::pair<int, int>> shapes;
         if (hidden == 2048) {
             for (int width : {2, 4, 16})
@@ -383,7 +389,9 @@ void add_linear_conv_add_cases(ninfer::test::OpSuite& suite) {
                 for (int batch = 1; batch <= 8; ++batch) shapes.emplace_back(width, batch);
         }
         std::vector<OpCase> cases;
-        const std::string prefix = hidden == 2048 ? "linear_conv_add/h2048/k" : "linear_conv_add/k";
+        const std::string prefix = hidden == 2048   ? "linear_conv_add/h2048/k"
+                                   : hidden == 6656 ? "linear_conv_add/h6656/k"
+                                                    : "linear_conv_add/k";
         for (auto [width, batch] : shapes) {
             const bool graph = is_graph_case(hidden, {width, batch});
             cases.push_back({prefix + std::to_string(input_rows) + "/w" + std::to_string(width) +

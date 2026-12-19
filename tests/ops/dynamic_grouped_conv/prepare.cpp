@@ -359,6 +359,7 @@ void add_prepare_profile(ninfer::test::OpSuite& suite) {
 
 void add_conv_prepare_cases(ninfer::test::OpSuite& suite) {
     add_prepare_profile<5120>(suite);
+    add_prepare_profile<6656, 512>(suite); // Glimmer 1.5 / DFlash-2 drafter
     add_prepare_profile<4096>(suite);
     add_prepare_profile<2048, 512>(suite);
     suite.add({"conv_prepare/k2048/w9/b57", {{"format", "bf16"}, {"execution", "graph"}}}, [] {
@@ -396,7 +397,7 @@ void add_conv_prepare_cases(ninfer::test::OpSuite& suite) {
     suite.add(
         {"conv_prepare/workspace-profile", {{"format", "bf16"}, {"suite", "concurrency"}}}, [] {
             int failures = 0;
-            for (int hidden : {2048, 4096, 5120}) {
+            for (int hidden : {2048, 4096, 5120, 6656}) {
                 const auto capacity =
                     ops::rmsnorm_dynamic_grouped_conv_prepare_workspace_capacity_bytes(hidden, 2,
                                                                                        16, 1, 64);
@@ -406,7 +407,7 @@ void add_conv_prepare_cases(ninfer::test::OpSuite& suite) {
                                 hidden, width, width, batch, batch) > capacity)
                             ++failures;
             }
-            for (int hidden : {2048, 4096, 5120})
+            for (int hidden : {2048, 4096, 5120, 6656})
                 for (auto [width, last] : {std::pair{8, 7}, {4, 64}, {7, 37}}) {
                     const auto capacity =
                         ops::rmsnorm_dynamic_grouped_conv_prepare_workspace_capacity_bytes(

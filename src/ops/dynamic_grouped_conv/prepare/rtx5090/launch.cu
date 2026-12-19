@@ -28,7 +28,9 @@ void launch_fused(const NormSource& source, const Tensor& normalized, const Tens
         launch_profile<2048>(source, normalized, base, projection, prepared, finish, stream);
     else if (normalized.ne[0] == 4096)
         launch_profile<4096>(source, normalized, base, projection, prepared, finish, stream);
-    else
+    else if (normalized.ne[0] == 5120)
         launch_profile<5120>(source, normalized, base, projection, prepared, finish, stream);
+    else
+        launch_profile<6656>(source, normalized, base, projection, prepared, finish, stream);
 }
 } // namespace ninfer::ops::detail::dynamic_grouped_conv::prepare
