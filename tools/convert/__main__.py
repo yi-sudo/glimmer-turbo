@@ -16,6 +16,7 @@ from .official_recipes import RECIPES
 from .methods import SOURCE_CACHE_BYTES
 from .pipeline import convert
 from .proposal import DEFAULT_RANKING, add_official_proposal
+from .glimmer import build_model as build_glimmer
 from .glm5next import build_model as build_glm5next
 from .inkling2 import build_model as build_inkling2
 from .qwen3_5 import build_model as build_qwen3_5
@@ -200,6 +201,7 @@ def main(argv=None):
                 companions["dspark"] = stack.enter_context(SafetensorsSource(mtp_path))
         architectures = base.config.get("architectures", [])
         adapters = {
+            "MuseGlimmerForConditionalGeneration": build_glimmer,
             "Glm5NextForCausalLM": build_glm5next,
             "Glm5NextForConditionalGeneration": build_glm5next,
             "Inkling2ForCausalLM": build_inkling2,
