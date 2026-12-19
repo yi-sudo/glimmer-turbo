@@ -148,8 +148,12 @@ void require_q8_metadata(const Weight& table, const Tensor& out) {
 }
 
 void require_fp8_metadata(const Weight& table, const Tensor& out) {
-    if (table.n != kernels::kEmbedGatherFp8Vocab || table.k != out.ne[0] ||
-        (table.k != kernels::kEmbedGatherFp8D && table.k != kernels::kEmbedGatherFp8D2048)) {
+    const bool qwen_table = table.n == kernels::kEmbedGatherFp8Vocab &&
+                            (table.k == kernels::kEmbedGatherFp8D ||
+                             table.k == kernels::kEmbedGatherFp8D2048);
+    const bool glimmer_table = table.n == kernels::kEmbedGatherFp8GlimmerVocab &&
+                               table.k == kernels::kEmbedGatherFp8GlimmerD;
+    if ((!qwen_table && !glimmer_table) || table.k != out.ne[0]) {
         throw std::invalid_argument("embedding: unsupported FP8 table shape");
     }
     if ((reinterpret_cast<std::uintptr_t>(out.data) &
@@ -295,10 +299,10 @@ EmbeddingLaunch select_q8(const Weight& table, const Tensor& out) {
     return launch_q8_scalar;
 }
 
-template <int Blocks>
+template <int Blocks, int D = kernels::kEmbedGatherFp8D>
 void launch_fp8(const Tensor& ids, const Weight& table, Tensor& out, cudaStream_t stream) {
     constexpr int threads = 128;
-    kernels::embed_gather_fp8_kernel<Blocks, threads><<<ids.ne[0] * Blocks, threads, 0, stream>>>(
+    kernels::embed_gather_fp8_kernel<Blocks, threads, D><<<ids.ne[0] * Blocks, threads, 0, stream>>>(
         static_cast<const std::int32_t*>(ids.data), static_cast<const std::uint8_t*>(table.qdata),
         static_cast<const __nv_bfloat16*>(table.scales), static_cast<__nv_bfloat16*>(out.data));
 }
@@ -329,6 +333,11 @@ EmbeddingLaunch select_fp8(const Tensor& out) {
 #else
         return out.ne[1] <= 8 ? launch_fp8_d2048<2, true> : launch_fp8_d2048<1, true>;
 #endif
+    }
+    if (out.ne[0] == kernels::kEmbedGatherFp8GlimmerD) {
+        // 6656 = 2^9 * 13: 13 blocks per token for short extents (512 values each), else 8.
+        constexpr int D = kernels::kEmbedGatherFp8GlimmerD;
+        return out.ne[1] <= 176 ? launch_fp8<13, D> : launch_fp8<8, D>;
     }
     return out.ne[1] <= 176 ? launch_fp8<10> : launch_fp8<5>;
 }

@@ -45,12 +45,18 @@ void add_glimmer_embedding(ninfer::test::OpSuite& suite) {
     for (int t : {1, 16, 2048})
         suite.add("glimmer/embedding/bf16/V202048/D6656/T" + std::to_string(t),
                   [=] { return glimmer_dense(202048, 6656, t); });
-    // FP8-row: fixture vocab is the suite's 248320 rows; D=6656 is the Glimmer width.
-    for (int t : {1, 16, 2048})
-        suite.add("glimmer/embedding/fp8row/D6656/T" + std::to_string(t), [=] {
-            Fp8Table table{6656};
-            return run_quantized_case("glimmer fp8 embedding", table, repeated_ids(t), 6656);
-        });
+    // FP8-row (FP8_E4M3FN_ROW_BF16) at the real Glimmer table shape [202048, 6656] (1.35 GB).
+    // Rows 0, 1, 42, 12345, 100000, 202047 plus a spread; T=176 and T=177 straddle the
+    // 13-block / 8-block launch switch; T=2048 repeats the id list.
+    for (int t : {1, 16, 176, 177, 2048})
+        suite.add("glimmer/embedding/fp8row/V202048/D6656/T" + std::to_string(t), [=] {
+            const std::vector<std::int32_t> pool{0, 1, 42, 12345, 100000, 202047, 65536, 151643,
+                                                 202046, 7, 131071, 42};
+            std::vector<std::int32_t> ids(t);
+            for (int i = 0; i < t; ++i) ids[i] = pool[i % pool.size()];
+            Fp8Table table{6656, 202048, ids};
+            return run_quantized_case("glimmer fp8 embedding", table, ids, 6656);
+        }, {{"format", "fp8"}});
     for (int t : {1, 16, 2048})
         suite.add("glimmer/embedding/q8g32/D6656/T" + std::to_string(t), [=] {
             Q8Table table{6656};
