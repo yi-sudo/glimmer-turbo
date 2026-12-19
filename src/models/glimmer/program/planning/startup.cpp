@@ -16,6 +16,7 @@
 #include "ninfer/ops/linear_add.h"
 #include "ninfer/ops/linear_swiglu.h"
 #include "ninfer/ops/sampling.h"
+#include "ninfer/ops/glimmer_sliding_prefill.h"
 #include "ninfer/ops/sliding_window_attention.h"
 #include "ninfer/ops/softmax_attention.h"
 #include <algorithm>
@@ -158,8 +159,9 @@ WorkspaceSpec build_workspace_plan(const SequencePlanImpl& plan) {
                     dimension(config.attention.num_attention_heads),
                     dimension(config.attention.num_key_value_heads)};
                 // Full layers: paged causal attention. Sliding layers: causal sliding-window
-                // attention, at most 16 query columns per call (prefill runs in sub-chunks), with
-                // a scalar valid-column count. Every layer reserves the larger of the two.
+                // attention, at most 16 query columns per call for decode (and the reference
+                // sub-chunk prefill), with a scalar valid-column count. Every layer reserves the
+                // largest of these.
                 auto bytes = ops::causal_softmax_attention_workspace_capacity_bytes(
                     geometry, plan.kv_storage, buckets, batch_size, min_width, max_width,
                     plan.multiprocessor_count);
@@ -177,6 +179,11 @@ WorkspaceSpec build_workspace_plan(const SequencePlanImpl& plan) {
                                            geometry, config.sliding_window,
                                            ops::ContextBucketRange(buckets.last), swa_batch,
                                            swa_min, std::max(swa_min, swa_max)));
+                // Sequence prefill runs every segment through the ragged sliding prefill op
+                // (its FP16 copy of the new V, plus the device segment table of a single
+                // sequence).
+                if (path == AttentionWorkspacePath::Prefill)
+                    bytes = std::max(bytes, 512 + ops::ragged_sliding_window_prefill_workspace_bytes(last));
                 scratch(layout, bytes);
                 (void)workspace::sandwich_branch(layout, config, last);
                 linear_scratch(layout, attention.output, first, last);

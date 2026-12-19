@@ -32,6 +32,9 @@ void require_causal_geometry(AttentionHeadGeometry geometry, const char* op);
 void require_causal_storage(AttentionHeadGeometry geometry, KvCacheStorage storage,
                             const char* op);
 void require_causal_scale(AttentionHeadGeometry geometry, float scale, const char* op);
+// Largest context bucket: M1 for the compact [128,32,2] BF16 profile (Glimmer global layers,
+// contexts up to 1M), K256 for the D256 profiles.
+ContextBucket causal_max_bucket(AttentionHeadGeometry geometry);
 int causal_rows_per_launch(int batch, int width);
 void validate_causal_batch_cache(const ConstPagedKVBatchLayerView& cache, std::int32_t kv_heads,
                                  const char* op, Device device,

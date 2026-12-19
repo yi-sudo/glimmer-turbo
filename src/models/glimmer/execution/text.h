@@ -44,9 +44,11 @@ struct TextInputs {
 // publishes one transition per row, all with valid extent one. ReplayRecords leaves master state
 // unchanged and records every valid transition for the caller's later accepted-prefix fold.
 // Missing valid_columns means every column is valid (SequenceUpdate/PackedPrefill only).
-// Sliding layers: Sequence/Packed attend in sub-chunks of at most 16 tokens (the causal
-// sliding-window op limit) and commit each sub-chunk to the cyclic KV before the next; Step
-// attends then writes its one column. ReplayRecords on a sliding layer is GLIMMER-TODO(M2).
+// Sliding layers: Sequence/Packed run all segments, of any length, through one ragged sliding
+// prefill launch that attends over cyclic + new keys and then commits each segment's window tail
+// (chunk-invariant numerics; NINFER_GLIMMER_SWA_SUBCHUNK=1 restores the old sub-chunks of 16);
+// Step attends then writes its one column for all rows in one launch. ReplayRecords on a sliding
+// layer is GLIMMER-TODO(M2).
 struct SequenceUpdate {
     std::int64_t source_offset;
     std::int64_t destination_offset;

@@ -7,6 +7,7 @@
 #include "models/glimmer/execution/dense_mlp.h"
 #include "models/glimmer/execution/workspace.h"
 #include "ninfer/ops/cyclic_kv_append.h"
+#include "ninfer/ops/glimmer_sliding_prefill.h"
 #include "ninfer/ops/rope.h"
 #include "ninfer/ops/scalar.h"
 #include "ninfer/ops/sliding_window_attention.h"
@@ -18,6 +19,9 @@
 #include "ninfer/ops/sigmoid_mul.h"
 
 #include <algorithm>
+#include <array>
+#include <cstdlib>
+#include <span>
 #include <cmath>
 #include <exception>
 #include <initializer_list>
@@ -40,6 +44,16 @@ void require_shape(const Tensor& value, DType dtype, std::initializer_list<std::
     for (const auto extent : shape) matches &= value.ne[axis++] == extent;
     for (; axis < 4; ++axis) matches &= value.ne[axis] == 1;
     if (!matches) throw std::invalid_argument(std::string(name) + " has invalid shape or layout");
+}
+
+// NINFER_GLIMMER_SWA_SUBCHUNK=1 restores the per-segment sub-chunk-of-16 prefill of the sliding
+// layers (the T<=16 decode op), kept as a reference for A/B checks.
+bool subchunk_prefill() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("NINFER_GLIMMER_SWA_SUBCHUNK");
+        return value && *value && *value != '0';
+    }();
+    return enabled;
 }
 
 bool is_sequence(const TextStateUpdate& update) {
@@ -369,9 +383,10 @@ void TextRun::sliding_attention(const BlockParameters& block, std::uint32_t laye
                        inputs_.valid_columns, inputs_.state_destination_offsets, compact_layer,
                        out);
     } else {
-        // One sequence (SequenceUpdate) or the segments of a packed prefill, each in sub-chunks.
+        // One sequence (SequenceUpdate) or the segments of a packed prefill.
         std::vector<std::pair<std::int32_t, std::int32_t>> segments;
-        if (const auto* packed = std::get_if<PackedPrefillUpdate>(&update_)) {
+        const auto* packed = std::get_if<PackedPrefillUpdate>(&update_);
+        if (packed) {
             for (std::int32_t s = 0; s < packed->ragged.num_seqs(); ++s)
                 segments.emplace_back(packed->ragged.segment_begin(s),
                                       packed->ragged.segment_length(s));
@@ -381,6 +396,34 @@ void TextRun::sliding_attention(const BlockParameters& block, std::uint32_t laye
                 throw std::invalid_argument("glimmer sliding sequence requires all columns valid");
             segments.emplace_back(0, tokens);
         }
+        if (!subchunk_prefill()) {
+            // All segments in one ragged launch (any length), then the window-tail commit.
+            auto scope = view_.workspace.scope();
+            const auto offsets =
+                inputs_.state_destination_offsets.slice(0, 0, std::int32_t(segments.size()));
+            auto cache = view_.states.sliding_layer(compact_layer, offsets);
+            Tensor cu_device;
+            std::array<std::int32_t, 2> single{0, tokens};
+            std::span<const std::int32_t> cu_host;
+            if (packed) {
+                cu_device = packed->ragged.cu_seqlens;
+                cu_host   = packed->ragged.host_cu_seqlens;
+            } else {
+                cu_device   = view_.workspace.alloc(DType::I32, {2});
+                Tensor head = cu_device.slice(0, 0, 1), tail = cu_device.slice(0, 1, 1);
+                ops::set_i32_scalar(head, 0, cuda);
+                ops::set_i32_scalar(tail, tokens, cuda);
+                cu_host = single;
+            }
+            const auto scale = static_cast<float>(double(cfg.qk_scale_factor) /
+                                                  std::sqrt(double(attn.head_dim)));
+            ops::ragged_sliding_window_prefill_hkv2(t.query, t.key, t.value, flat_positions,
+                                                    cu_device, cu_host, scale, cache,
+                                                    view_.workspace, t.attention, cuda);
+            attention_tail(block, layer, t);
+            return;
+        }
+        // Reference path (NINFER_GLIMMER_SWA_SUBCHUNK=1): per segment, sub-chunks of 16.
         auto scope   = view_.workspace.scope();
         Tensor valid = view_.workspace.alloc(DType::I32, {1});
         std::int32_t current = -1;

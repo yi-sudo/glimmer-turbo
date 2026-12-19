@@ -31,3 +31,7 @@ add_executable(glimmer_drafter_linear_topk ${_g}/drafter_linear_topk.cpp)
 ninfer_test_includes(glimmer_drafter_linear_topk)
 ninfer_op_oracle_options(glimmer_drafter_linear_topk)
 target_link_libraries(glimmer_drafter_linear_topk PRIVATE ninfer_ops ninfer_op_test_support)
+
+# M2-batch: concurrency and ragged sliding prefill.
+glimmer_linear(glimmer_linear_row_independence ${_g}/glimmer_linear_row_independence.cpp)
+ninfer_add_op_test(glimmer_sliding_prefill SOURCES ${_g}/glimmer_sliding_prefill.cpp LIBRARIES ninfer_ops)
