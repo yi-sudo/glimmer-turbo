@@ -13,6 +13,9 @@ Representation decisions made here (the recipe `glimmer_1_5_nvfp4` completes the
 * Output head: native NVFP4, 64 zero rows appended (202048 -> 202112, a multiple of 128). The
   text configuration records the padded `vocab_size` and the true `unpadded_vocab_size`.
 * Everything quantized in the checkpoint keeps its published codes and scales.
+* Vision follows the engine contract: the adapter `fc1` columns are stored token-major (see
+  `token_major_columns`), the weightless post-projection RMSNorm is a stored all-ones gain, and the
+  vision configuration forwards `use_ij_pos_encoding` and `video_compression_ratio`.
 """
 
 from __future__ import annotations
@@ -212,6 +215,36 @@ def padded_vocabulary(unpadded: int) -> int:
     return (unpadded + VOCABULARY_ALIGNMENT - 1) // VOCABULARY_ALIGNMENT * VOCABULARY_ALIGNMENT
 
 
+def token_major_columns(source: LogicalSource, merge_squared: int, label: str) -> LogicalSource:
+    """Reorder the merger input columns from channel-major to token-major, exactly.
+
+    The checkpoint's pixel shuffle gives each merged token the columns `d * m + j` (`d` = channel,
+    `j` = position inside the m = merge^2 block, block raster order). The engine keeps the m patches
+    of a merged token adjacent and reads `j * width + d`:
+
+        W_engine[:, j * width + d] = W_checkpoint[:, d * m + j]
+
+    Values are gathered, never recomputed, so every element is bit-identical to the source.
+    """
+    if len(source.shape) != 2:
+        raise ValueError(f"{label}: expected a matrix")
+    n, k = source.shape
+    if merge_squared < 1 or k % merge_squared:
+        raise ValueError(f"{label}: columns must be a multiple of merge^2")
+    width = k // merge_squared
+    cache: list[torch.Tensor] = []
+
+    def read(begin, end):
+        if not cache:
+            matrix = source.values().reshape(n, width, merge_squared)
+            cache.append(matrix.permute(0, 2, 1).contiguous().reshape(-1))
+        return cache[0][begin:end]
+
+    return LogicalSource(
+        source.shape, f"token_major({source.label}, merge^2={merge_squared})", read
+    )
+
+
 # --------------------------------------------------------------------------
 # Configuration
 # --------------------------------------------------------------------------
@@ -305,7 +338,10 @@ def vision_config(source: dict, text: dict) -> dict:
         raise ValueError("Vision requires vision_config")
     expect_value(raw, "model_type", VISION_MODEL_TYPE, "vision")
     expect_value(raw, "hidden_act", "gelu", "vision")
-    expect_value(raw, "use_ij_pos_encoding", True, "vision")
+    # Glimmer 1.0 and 1.5 differ here, so the flag is required and forwarded, never assumed.
+    use_ij = raw.get("use_ij_pos_encoding")
+    if type(use_ij) is not bool:
+        raise ValueError("vision.use_ij_pos_encoding must be a boolean")
     result = {"model_type": VISION_MODEL_TYPE}
     for key in (
         "hidden_size",
@@ -347,8 +383,10 @@ def vision_config(source: dict, text: dict) -> dict:
     expect_value(source, "projector_hidden_act", "gelu", "vision")
     if result["out_hidden_size"] != result["merge_size"] ** 2 * result["hidden_size"]:
         raise ValueError("out_hidden_size must equal merge_size^2 x vision width")
-    # HF pixel shuffle view(-1, m*m, D).permute(0, 2, 1): column = d * merge^2 + j.
-    result["merger_input_order"] = "channel_major"
+    # The checkpoint's pixel shuffle is channel-major (column d * merge^2 + j); `Builder.vision`
+    # permutes `vision/merger/fc1` to the engine's token-major order (column j * width + d).
+    result["merger_input_order"] = "token_major"
+    result["use_ij_pos_encoding"] = use_ij
     result["output_width"] = text["hidden_size"]
     return result
 
@@ -504,6 +542,30 @@ class Builder:
 
     # -- vision -------------------------------------------------------------
 
+    def merger_fc1(self, name, field, shape, cfg):
+        """Adapter `fc1` with its input columns permuted to token-major order (BF16, exact)."""
+        shape = tuple(shape)
+        info = self.base.describe(field)
+        if info.dtype != "BF16" or info.shape != shape:
+            raise ValueError(f"{field}: expected BF16 {shape}, got {info.dtype}{info.shape}")
+        merge_squared = cfg["merge_size"] ** 2
+
+        def factory(selected, format=None):
+            if format not in (None, "bf16"):
+                raise ValueError(f"{name}: source representation is bf16")
+            got = selected.describe(field)
+            if got.shape != shape or got.dtype != "BF16":
+                raise ValueError(f"{field}: expected BF16 {shape}")
+            return token_major_columns(tensor_source(selected, field, shape), merge_squared, field)
+
+        self.consumed[field] += 1
+        self.report.append((name, field + " (columns d*m+j -> j*width+d)", "bf16", shape))
+        self.model.add(
+            Parameter(
+                name, shape, factory(self.base), factory, ("vision/merger/input",), "bf16", "vision"
+            )
+        )
+
     def vision(self, cfg):
         h, inter = cfg["hidden_size"], cfg["intermediate_size"]
         t = "model.vision_tower."
@@ -543,10 +605,7 @@ class Builder:
                 self.encoded(p + role, s + field, dims, inputs=(p + use,))
                 self.direct(p + role + "_bias", s + field + ".bias", (dims[0],))
         out, mid = cfg["out_hidden_size"], cfg["projector_hidden_size"]
-        self.direct(
-            "vision/merger/fc1", "model.vision_adapter.fc1.weight", (mid, out),
-            inputs=("vision/merger/input",),
-        )
+        self.merger_fc1("vision/merger/fc1", "model.vision_adapter.fc1.weight", (mid, out), cfg)
         self.direct(
             "vision/merger/fc2", "model.vision_adapter.fc2.weight", (mid, mid),
             inputs=("vision/merger/activation",),
@@ -555,6 +614,8 @@ class Builder:
             "vision/merger/projection", "model.vision_projection.weight",
             (cfg["output_width"], mid), inputs=("vision/merger/projection_input",),
         )
+        # `perception_emb_norm` is a weightless RMSNorm; the engine runs it with a stored unit gain.
+        self.constant("vision/output_norm_weight", (cfg["output_width"],))
 
     # -- DFlash-2 -----------------------------------------------------------
 
