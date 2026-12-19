@@ -128,3 +128,4 @@ include(qwen4/session_sources.cmake)
 
 include(glm5next/session_sources.cmake)
 include(inkling2/session_sources.cmake)
+include(glimmer/vision/sources.cmake)
