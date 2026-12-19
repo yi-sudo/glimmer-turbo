@@ -5,6 +5,7 @@
 #include "models/glimmer/vision/config.h"
 #include "models/glimmer/vision/geometry.h"
 #include "models/glimmer/vision/image.h"
+#include "models/glimmer/vision/weights.h"
 
 #include <nlohmann/json.hpp>
 
@@ -49,7 +50,34 @@ std::vector<T> read_bin(const fs::path& path) {
 
 } // namespace
 
+namespace {
+// Compile-time check that prepare_vision_parameters accepts a family ModelShard-shaped object.
+struct MockShard {
+    ninfer::ops::WeightInput input(ninfer::models::WeightUseId) const { throw std::logic_error("mock"); }
+    const ninfer::models::BoundWeight& weight(ninfer::models::WeightId) const { throw std::logic_error("mock"); }
+};
+[[maybe_unused]] auto instantiate = &prepare_vision_parameters<MockShard>;
+
+void test_config_parser() {
+    const char* good = R"({"num_hidden_layers":2,"hidden_size":1536,"num_attention_heads":16,"intermediate_size":8960,
+      "patch_size":14,"patch_temporal":2,"merge_size":2,"pos_emb_height":32,"pos_emb_width":32,"window_size_pixels":448,
+      "projector_hidden_size":4096,"output_width":6656,"out_hidden_size":6144,"merger_input_order":"token_major",
+      "layer_norm_eps":1e-5,"rope_parameters":{"rope_theta":10000.0,"rope_type":"axial"},
+      "layer_types":["window_attention","full_attention"]})";
+    const auto c = parse_vision_config(good, 1e-5F);
+    check(c.depth == 2 && c.head_dim == 96 && c.window_patches == 32 && c.full_layer[1] && !c.full_layer[0] &&
+              c.patch_width() == 1176 && c.merge_width() == 6144,
+          "config parse");
+    std::string bad = good;
+    bad.replace(bad.find("token_major"), 11, "channel_major");
+    bool threw = false;
+    try { (void)parse_vision_config(bad, 1e-5F); } catch (const std::invalid_argument&) { threw = true; }
+    check(threw, "channel_major merger order refused");
+}
+} // namespace
+
 int main(int argc, char** argv) {
+    test_config_parser();
     const fs::path oracle =
         argc > 1 ? fs::path(argv[1])
                  : fs::path(std::getenv("HOME")) / "projects/glimmer-port/reference-vision";

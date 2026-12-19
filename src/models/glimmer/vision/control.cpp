@@ -6,6 +6,22 @@
 
 namespace ninfer::models::glimmer::vision {
 
+PreparedImage prepare_image(const std::uint8_t* rgb, std::uint32_t height, std::uint32_t width,
+                            const ProcessorConfig& processor) {
+    PreparedImage out;
+    out.geometry = plan_image(height, width, processor);
+    out.payload  = std::make_shared<models::frontend::PreparedMediaPayload>();
+    const auto elements = std::size_t(out.geometry.patch_count) * processor.features_per_patch();
+    out.payload->patches.reset(new std::uint16_t[elements]);
+    out.payload->patch_elements    = elements;
+    out.payload->features_per_patch = processor.features_per_patch();
+    prepare_image_patches(rgb, out.geometry, processor, out.payload->patches.get());
+    out.item.modality    = models::frontend::Modality::Image;
+    out.item.grid        = {1, out.geometry.grid_height, out.geometry.grid_width};
+    out.item.patch_count = std::size_t(out.geometry.patch_count);
+    return out;
+}
+
 std::uint64_t patches_per_feature(const VisionConfig& c) noexcept { return c.patches_per_feature(); }
 
 std::vector<models::vision::Unit> units(std::span<const models::frontend::VisionItem> items,

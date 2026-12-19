@@ -18,3 +18,12 @@ ninfer_add_test(ninfer_glimmer_vision_image_test
   LIBRARIES ninfer_glimmer_vision_support)
 set_tests_properties(ninfer_glimmer_vision_image_test PROPERTIES
   ENVIRONMENT "CUDA_VISIBLE_DEVICES=" SKIP_RETURN_CODE 77)
+
+# Needs CUDA, the real vision weights (reference-vision/pack) and the oracle outputs; SKIPs (77) otherwise.
+add_executable(ninfer_glimmer_vision_acceptance_test "${CMAKE_CURRENT_LIST_DIR}/test_acceptance.cpp")
+ninfer_test_includes(ninfer_glimmer_vision_acceptance_test)
+target_link_libraries(ninfer_glimmer_vision_acceptance_test PRIVATE
+  ninfer_glimmer_vision_support ninfer_op_test_support)
+add_test(NAME ninfer_glimmer_vision_acceptance_test COMMAND ninfer_glimmer_vision_acceptance_test)
+set_tests_properties(ninfer_glimmer_vision_acceptance_test PROPERTIES
+  SKIP_RETURN_CODE 77 LABELS "gpu;real" TIMEOUT 600)

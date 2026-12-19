@@ -3,6 +3,7 @@
 #include "models/common/frontend/media.h"
 #include "models/common/vision/window.h"
 #include "models/glimmer/vision/config.h"
+#include "models/glimmer/vision/image.h"
 
 #include <array>
 #include <memory>
@@ -43,6 +44,19 @@ struct Work {
     models::vision::WindowUse window;
     std::shared_ptr<const WindowInput> input;
 };
+
+// Output of the image processor: the patch payload and an item with grid and patch_count set. The
+// frontend fills in `patch_begin` (offset in the request's patch stream) and `token_spans` (the
+// <|patch|> placeholder run: `geometry.features` tokens after <|image_start|>) and the digest.
+struct PreparedImage {
+    std::shared_ptr<models::frontend::PreparedMediaPayload> payload;
+    models::frontend::VisionItem item;
+    ImageGeometry geometry;
+};
+
+// Pure compute: `rgb` is a decoded HWC uint8 image (alpha already composited by the decoder).
+[[nodiscard]] PreparedImage prepare_image(const std::uint8_t* rgb, std::uint32_t height,
+                                          std::uint32_t width, const ProcessorConfig&);
 
 [[nodiscard]] std::uint64_t patches_per_feature(const VisionConfig&) noexcept;
 

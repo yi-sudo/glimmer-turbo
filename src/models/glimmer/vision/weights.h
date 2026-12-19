@@ -75,7 +75,7 @@ template <class Shard>
 [[nodiscard]] VisionParameters prepare_vision_parameters(const Shard& model, const VisionWeights& w) {
     const auto linear = [&](WeightId id) {
         const auto input = model.input(WeightUseId{id, 0});
-        return ops::prepare_linear_weight(input);
+        return ops::prepare_linear_weight({&input, 1});
     };
     const auto tensor = [&](WeightId id) { return parameter_tensor(model.weight(id)); };
     VisionParameters out{linear(w.patch_embedding), linear(w.merger_fc1), linear(w.merger_fc2),

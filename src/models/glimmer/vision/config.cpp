@@ -40,8 +40,13 @@ VisionConfig parse_vision_config(std::string_view text, float text_rms_eps) {
     c.window_patches = window / c.patch_size;
     if (positive(j, "out_hidden_size") != c.merge_width())
         throw std::invalid_argument("Glimmer Vision config: out_hidden_size != merge^2 * width");
-    if (j.value("merger_input_order", std::string()) != "channel_major")
-        throw std::invalid_argument("Glimmer Vision config: unsupported merger_input_order");
+    // The engine reinterprets block-ordered tokens as [4*hidden, features] (column j*hidden + d), so
+    // the converter must have permuted vision/merger/fc1's checkpoint columns (d*4 + j) and declare
+    // it. The checkpoint's own order ("channel_major") is refused instead of silently mis-merging.
+    if (j.value("merger_input_order", std::string()) != "token_major")
+        throw std::invalid_argument(
+            "Glimmer Vision config: merger_input_order must be token_major (converter permutes "
+            "merger/fc1 columns d*4+j -> j*hidden+d)");
     if (!j.contains("layer_norm_eps") || !j["layer_norm_eps"].is_number() ||
         j["layer_norm_eps"].get<double>() <= 0)
         throw std::invalid_argument("Glimmer Vision config: invalid layer_norm_eps");
