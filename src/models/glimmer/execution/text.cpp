@@ -226,7 +226,8 @@ void TextRun::dump(const char* name, const Tensor& value, std::uint32_t layer, f
 }
 
 // input_norm -> q/k/gate/v projections (unfused) -> weightless per-head q/k RMSNorm.
-TextRun::Projected TextRun::project_attention(const BlockParameters& block, std::uint32_t layer) {
+TextRun::Projected TextRun::project_attention(const BlockParameters& block, std::uint32_t layer,
+                                              const SwaVerifyRecords::Layer* record) {
     auto& work        = view_.workspace;
     const auto cuda   = view_.execution;
     const auto& cfg   = view_.parameters.profile->config.text;
@@ -244,7 +245,7 @@ TextRun::Projected TextRun::project_attention(const BlockParameters& block, std:
     Tensor query = projection.query;
     Tensor gate  = projection.gate;
     Tensor key   = projection.key;
-    Tensor value = projection.value;
+    Tensor value = record ? record->values.view({dim * kv, tokens}) : projection.value;
     for (auto [weight, out] : {std::pair{&p.query, &query}, std::pair{&p.key, &key},
                                std::pair{&p.gate, &gate}, std::pair{&p.value, &value}}) {
         auto call = work.scope();
@@ -257,6 +258,7 @@ TextRun::Projected TextRun::project_attention(const BlockParameters& block, std:
     // Weightless per-head norms: all-ones direct gain. qk_scale_factor is in the softmax scale.
     ops::rmsnorm(query.view({dim, heads, tokens}), p.query_norm, cfg.rms_norm_eps, false,
                  out.query, cuda);
+    if (record) out.key = record->keys.view({dim, kv, tokens});
     ops::rmsnorm(key.view({dim, kv, tokens}), p.key_norm, cfg.rms_norm_eps, false, out.key, cuda);
     dump("q_normed", out.query, layer, cfg.qk_scale_factor);
     dump("k_normed", out.key, layer);
@@ -298,10 +300,6 @@ void TextRun::attention(const BlockParameters& block, std::uint32_t layer,
     const auto& attn = cfg.attention;
     if (cfg.layer_uses_rope[layer])
         throw std::logic_error("glimmer: RoPE on a full-attention layer is not supported");
-    if (std::holds_alternative<ReplayRecords>(update_))
-        // GLIMMER-TODO(M2): verify (W>1) on full layers uses the provisional paged suffix; it is
-        // untested until speculative decoding is enabled.
-        throw std::logic_error("glimmer: speculative verify is not implemented (M2)");
     auto t            = project_attention(block, layer);
     const auto tokens = residual_.ne[1];
     const auto dim    = dimension(attn.head_dim);
@@ -358,11 +356,14 @@ void TextRun::sliding_attention(const BlockParameters& block, std::uint32_t laye
     const auto cuda  = view_.execution;
     const auto& cfg  = view_.parameters.profile->config.text;
     const auto& attn = cfg.attention;
-    if (std::holds_alternative<ReplayRecords>(update_))
-        // GLIMMER-TODO(M2): verify (W>1) must record chunk K/V in SwaVerifyRecords and leave the
-        // cyclic KV untouched; the accepted prefix is committed by the commit fold.
-        throw std::logic_error("glimmer: sliding-window speculative verify is not implemented (M2)");
-    auto t            = project_attention(block, layer);
+    const auto* replay = std::get_if<ReplayRecords>(&update_);
+    std::optional<SwaVerifyRecords::Layer> record;
+    if (replay) {
+        if (replay->records.width() != inputs_.ids.ne[0])
+            throw std::invalid_argument("glimmer sliding verify records do not match the width");
+        record = replay->records.layer(compact_layer, inputs_.ids.ne[1]);
+    }
+    auto t            = project_attention(block, layer, record ? &*record : nullptr);
     const auto tokens = residual_.ne[1];
     const auto dim    = dimension(attn.head_dim);
     const auto heads  = dimension(attn.num_attention_heads);
@@ -373,7 +374,26 @@ void TextRun::sliding_attention(const BlockParameters& block, std::uint32_t laye
     dump("q_rope", t.query, layer, cfg.qk_scale_factor);
     dump("k_rope", t.key, layer);
 
-    if (std::holds_alternative<StepUpdate>(update_)) {
+    if (replay) {
+        // Verify: the destination cyclic KV is read-only context; the round's K/V stays in the
+        // record (already written by the projection) until the commit folds the accepted prefix.
+        const auto width = inputs_.ids.ne[0], batch = inputs_.ids.ne[1];
+        if (!inputs_.valid_columns.data)
+            throw std::invalid_argument("glimmer sliding verify requires valid columns");
+        const ops::AttentionHeadGeometry geometry{dim, heads, kv};
+        const auto scale = static_cast<float>(double(cfg.qk_scale_factor) /
+                                              std::sqrt(double(attn.head_dim)));
+        const auto cache =
+            view_.states.sliding_layer(compact_layer, inputs_.state_destination_offsets);
+        Tensor out = t.attention.view({dim, heads, width, batch});
+        {
+            auto call = view_.workspace.scope();
+            ops::causal_sliding_window_attention(
+                t.query.view({dim, heads, width, batch}), record->keys, record->values,
+                inputs_.cache_positions, inputs_.valid_columns, geometry, cfg.sliding_window,
+                scale, cache, sliding_bucket(), view_.workspace, out, cuda);
+        }
+    } else if (std::holds_alternative<StepUpdate>(update_)) {
         const auto batch = inputs_.ids.ne[1];
         if (!inputs_.valid_columns.data)
             throw std::invalid_argument("glimmer sliding step requires valid columns");

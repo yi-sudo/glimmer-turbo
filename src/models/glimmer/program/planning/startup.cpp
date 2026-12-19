@@ -66,8 +66,13 @@ ResourceLayout persistent_layout(const SequencePlanImpl& plan) {
                                      .kv_heads = dimension(config.attention.num_key_value_heads),
                                      .head_dim = dimension(config.attention.head_dim)}};
     if (plan.speculative_backend != SpeculativeBackend::None) {
-        spec.replay_records =
-            SwaVerifyRecordSpec{.width = static_cast<std::int32_t>(plan.draft_window + 1)};
+        spec.replay_records = SwaVerifyRecordSpec{
+            .width    = static_cast<std::int32_t>(plan.draft_window + 1),
+            .batch    = dimension(plan.max_concurrency),
+            .layers   = static_cast<std::int32_t>(config.sliding_layers),
+            .kv_heads = dimension(config.attention.num_key_value_heads),
+            .head_dim = dimension(config.attention.head_dim),
+        };
     }
     if (plan.features.masked_draft()) {
         const auto& draft              = *profile.config.draft;
@@ -483,11 +488,6 @@ void validate_target_options(const execution::ModelProfile& profile, DeviceConte
     }
     if (options.max_concurrency == 0) {
         throw std::invalid_argument("max_concurrency must be positive");
-    }
-    if (options.speculative.backend != SpeculativeBackend::None) {
-        // GLIMMER-TODO(M2): DFlash-2 needs the sliding-window verify records and commit fold.
-        throw std::invalid_argument(
-            "Glimmer does not support speculative decoding yet; run with --spec none");
     }
     if (options.kv_cache != KvCacheStorage::BFloat16) {
         throw std::invalid_argument(

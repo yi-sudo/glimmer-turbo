@@ -8,7 +8,7 @@
 #include "models/glimmer/program/frames.h"
 #include "models/glimmer/state/decoder_state.h"
 #include "models/glimmer/state/state_image.h"
-#include "models/glimmer/state/swa_stubs.h"
+#include "models/glimmer/state/swa_verify.h"
 
 #include <cstddef>
 #include <memory>
@@ -43,7 +43,7 @@ struct DFlashPersistentLayout {
 struct ResourceLayout {
     DecoderStateLayout decoder;
     StateImageDeviceLayout state_images;
-    std::optional<SwaVerifyRecordSpec> replay_records;
+    std::optional<SwaVerifyRecordLayout> replay_records;
     std::optional<DFlashPersistentLayout> dflash;
     FrameLayout frame;
     std::optional<TensorRegion> token_counts;
@@ -95,7 +95,6 @@ public:
 
     struct Replay {
         SwaVerifyRecords records;
-        SwaCommitFold fold;
     };
 
     [[nodiscard]] const Replay& replay(std::uint32_t width) const {

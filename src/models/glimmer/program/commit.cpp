@@ -1,5 +1,6 @@
 #include "models/glimmer/program/internal.h"
 #include "ninfer/ops/sampling.h"
+#include "ninfer/ops/cyclic_kv_append.h"
 #include "ninfer/ops/indexing.h"
 
 #include <algorithm>
@@ -102,12 +103,23 @@ void RankProgramImpl::execute_decode_commit(std::uint32_t batch, std::uint32_t w
                                             const SectionRecorder& counts_section) {
     auto& frame     = resources.frame;
     const auto cuda = device.execution_view();
-    // GLIMMER-TODO(M2): the fold commits verified sliding-window K/V (SwaVerifyRecords) and throws
-    // until implemented.
-    if (width > 1)
-        resources.replay(width).fold.execute(frame.state_source_offsets.slice(0, 0, batch),
-                                             frame.commit_destination_offsets.slice(0, 0, batch),
-                                             frame.accepted_columns.slice(0, 0, batch), cuda);
+    if (width > 1) {
+        // Fold the accepted prefix of every row's sliding-window verify K/V into its destination
+        // cyclic KV. Positions are the verify columns' cache positions (still in the frame); a
+        // discarded or padding row has an accepted count of zero and is not read.
+        const auto& records  = resources.replay(width).records;
+        const auto b         = static_cast<std::int32_t>(batch);
+        const auto positions = frame.decode_view(static_cast<std::int32_t>(width), b).cache_positions;
+        const auto accepted  = frame.accepted_columns.slice(0, 0, b);
+        const auto offsets   = frame.commit_destination_offsets.slice(0, 0, b);
+        const auto layers    = parameters.profile->config.text.sliding_layers;
+        for (std::uint32_t layer = 0; layer < layers; ++layer) {
+            const auto record = records.layer(layer, b);
+            ops::cyclic_kv_append_prefix_hkv2(record.keys, record.values, positions, accepted,
+                                              resources.state_images.sliding_layer(layer, offsets),
+                                              cuda);
+        }
+    }
     (void)repair;
     (void)repair_section;
     const auto hidden = frame.decode_view(width, batch).hidden;

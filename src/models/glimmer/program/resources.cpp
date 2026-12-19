@@ -29,8 +29,11 @@ ResourceLayout plan_resources(const ResourceSpec& spec) {
     ResourceLayout out;
     out.decoder      = plan_decoder_state(builder, spec.decoder);
     out.state_images = plan_state_image_layout(spec.state_images);
-    // GLIMMER-TODO(M2): plan the verify-record device regions here (SwaVerifyRecordSpec::width).
-    out.replay_records = spec.replay_records;
+    if (spec.replay_records) {
+        if (spec.replay_records->batch != static_cast<std::int32_t>(spec.frame.batch_capacity))
+            throw std::invalid_argument("Glimmer verify records do not match the frame batch");
+        out.replay_records = plan_swa_verify_records(builder, *spec.replay_records);
+    }
     if (spec.dflash) {
         const auto& draft = *spec.dflash;
         auto& layout      = out.dflash.emplace();
@@ -128,9 +131,10 @@ Resources::Resources(DeviceContext& device, const ResourceLayout& layout,
     if (workspace.vision) vision.emplace(device, *workspace.vision);
     const auto backing = persistent.span();
     if (layout.replay_records) {
-        replay_widths.reserve(layout.replay_records->width - 1);
-        for (int w = 2; w <= layout.replay_records->width; ++w)
-            replay_widths.push_back({SwaVerifyRecords{}, SwaCommitFold{}});
+        const auto& records = *layout.replay_records;
+        replay_widths.reserve(records.spec.width - 1);
+        for (int w = 2; w <= records.spec.width; ++w)
+            replay_widths.push_back({SwaVerifyRecords(backing, records, w)});
     }
     if (layout.dflash) {
         auto* local = state_images.dflash_local();

@@ -3,7 +3,7 @@
 #include "models/glimmer/execution/attention.h"
 #include "models/glimmer/state/decoder_state.h"
 #include "models/glimmer/state/state_image.h"
-#include "models/glimmer/state/swa_stubs.h"
+#include "models/glimmer/state/swa_verify.h"
 
 #include <cstdint>
 #include <optional>
@@ -47,8 +47,11 @@ struct TextInputs {
 // Sliding layers: Sequence/Packed run all segments, of any length, through one ragged sliding
 // prefill launch that attends over cyclic + new keys and then commits each segment's window tail
 // (chunk-invariant numerics; NINFER_GLIMMER_SWA_SUBCHUNK=1 restores the old sub-chunks of 16);
-// Step attends then writes its one column for all rows in one launch. ReplayRecords on a sliding
-// layer is GLIMMER-TODO(M2).
+// Step attends then writes its one column for all rows in one launch. ReplayRecords (verify,
+// W = 2..16) attends over the read-only cyclic KV of the destination record plus the round's own
+// K/V, which it leaves in the SwaVerifyRecords of width W; the cyclic KV is not written, and the
+// commit appends each row's accepted prefix. Full layers write all valid verify columns to the
+// provisional paged suffix; only the adopted prefix is published by the frontier.
 struct SequenceUpdate {
     std::int64_t source_offset;
     std::int64_t destination_offset;
@@ -115,7 +118,9 @@ private:
     struct Projected {
         Tensor query, key, value, gate, attention;
     };
-    Projected project_attention(const BlockParameters&, std::uint32_t layer);
+    // With a verify record, the post-norm key and the value are written into the record block.
+    Projected project_attention(const BlockParameters&, std::uint32_t layer,
+                                const SwaVerifyRecords::Layer* record = nullptr);
     void attention(const BlockParameters&, std::uint32_t layer, std::uint32_t compact_layer,
                    const CausalAttentionSubmit&);
     void sliding_attention(const BlockParameters&, std::uint32_t layer,
