@@ -2,6 +2,7 @@
 
 #include "core/layout.h"
 #include "ops/softmax_attention/kernels/noncausal/operands.h"
+#include "ops/softmax_attention/dense/glimmer_vision_d96.h"
 #include "ops/softmax_attention/dense/packed/launch.h"
 #include "ops/softmax_attention/dense/packed/plan.h"
 
@@ -94,6 +95,8 @@ void packed_softmax_attention(const Tensor& q, const Tensor& k, const Tensor& v,
     if (segment_length <= 0 || tokens % segment_length != 0) {
         throw std::invalid_argument("packed_softmax_attention: invalid uniform segment length");
     }
+    if (geometry.head_dim == 96)
+        return detail::launch_packed_attention_uniform_d96(q, k, v, segment_length, out, stream);
     detail::launch_packed_attention_uniform(q, k, v, segment_length, out, stream);
 }
 

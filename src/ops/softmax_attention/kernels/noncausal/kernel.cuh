@@ -113,8 +113,10 @@ template <bool Full, int D, int Bc>
 __device__ __forceinline__ float2 noncausal_probabilities(const float (&score)[Bc / 8][4],
                                                           float maximum0, float maximum1,
                                                           unsigned (&fragments)[Bc / 16][4]) {
-    constexpr float ScaleLog2E =
-        (D == 64 ? 0.125F : 0.11785113019775792073F) * 1.4426950408889634074F;
+    constexpr float ScaleLog2E = (D == 64   ? 0.125F
+                                  : D == 96 ? 0.10206207261596575245F
+                                            : 0.11785113019775792073F) *
+                                 1.4426950408889634074F;
     float sum0 = 0.F, sum1 = 0.F;
 #pragma unroll
     for (int nt = 0; nt < Bc / 8; ++nt) {
@@ -149,7 +151,7 @@ __launch_bounds__(Br * 2, MinBlocks) __global__ void noncausal_flash_kernel(
     std::int64_t v_stride_d, std::int64_t v_stride_h, std::int64_t v_stride_t) {
     static_assert(Br == 16 || Br == 32 || Br == 64 || Br == 128);
     static_assert(Bc == 16 || Bc == 32 || Bc == 64 || Bc == 128);
-    static_assert(D == 64 || D == 72);
+    static_assert(D == 64 || D == 72 || D == 96);
     constexpr int Dp       = PaddedD;
     constexpr int Threads  = Br * 2;
     constexpr int QKNt     = Bc / 8;
@@ -157,8 +159,10 @@ __launch_bounds__(Br * 2, MinBlocks) __global__ void noncausal_flash_kernel(
     constexpr int PVNt     = D / 8;
     constexpr int PVKs     = Bc / 16;
     constexpr int RowBytes = Dp * static_cast<int>(sizeof(__nv_bfloat16));
-    constexpr float ScaleLog2E =
-        (D == 64 ? 0.125F : 0.11785113019775792073F) * 1.4426950408889634074F;
+    constexpr float ScaleLog2E = (D == 64   ? 0.125F
+                                  : D == 96 ? 0.10206207261596575245F
+                                            : 0.11785113019775792073F) *
+                                 1.4426950408889634074F;
     constexpr unsigned FullMask = 0xffffffffu;
 
     NoncausalAttentionTile tile;

@@ -1,6 +1,7 @@
 #include "ops/linear/projection/bf16/bf16_dispatch.h"
 #include "ops/linear/projection/bf16/bf16_shapes.h"
 #include "core/platform.h"
+#include "ops/linear/glimmer_vision/glimmer_vision_shapes.h"
 #include <array>
 #include <stdexcept>
 
@@ -31,6 +32,9 @@ constexpr std::array kShapes{
     ShapeEntry{1024, 1200, select_bf16_n1024_k1200},
     ShapeEntry{4096, 4096, select_bf16_n4096_k4096},
     ShapeEntry{2304, 4096, select_bf16_n2304_k4096},
+    ShapeEntry{1536, 1176, select_bf16_glimmer_vision_n1536_k1176},
+    ShapeEntry{4096, 6144, select_bf16_glimmer_vision_n4096_k6144},
+    ShapeEntry{6656, 4096, select_bf16_glimmer_vision_n6656_k4096},
 #endif
 #if NINFER_TARGET_SPARK
     ShapeEntry{2048, 20480, select_bf16_n2048_k20480},

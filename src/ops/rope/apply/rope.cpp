@@ -60,9 +60,9 @@ void require_positions_storage(const Tensor& positions) {
 
 void require_rotary_geometry(int axes, int rotary_dim, std::int32_t head_dim) {
     if (axes == 2) {
-        if ((head_dim != 64 && head_dim != 72) || rotary_dim != head_dim) {
+        if ((head_dim != 64 && head_dim != 72 && head_dim != 96) || rotary_dim != head_dim) {
             throw std::invalid_argument(
-                "rope: 2-D Vision mode requires head_dim=rotary_dim=64 or 72");
+                "rope: 2-D Vision mode requires head_dim=rotary_dim=64, 72 or 96");
         }
         return;
     }

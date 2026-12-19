@@ -1,3 +1,4 @@
+#include "ops/softmax_attention/dense/glimmer_vision_d96.h"
 #include "ops/softmax_attention/dense/plain/launch.h"
 #include "ops/softmax_attention/kernels/noncausal/kernel.cuh"
 #include "ops/softmax_attention/kernels/noncausal/singleton.cuh"
@@ -31,6 +32,7 @@ std::int32_t select_tile(std::int32_t segment_length) {
 void launch_plain_attention(const Tensor& q, const Tensor& k, const Tensor& v, Tensor& out,
                             cudaStream_t stream) {
     const int tokens = q.ne[2];
+    if (q.ne[0] == 96) return launch_plain_attention_d96(q, k, v, out, stream);
     if (q.ne[0] == 64) {
         if (tokens == 1) return launch_noncausal_singleton64(v, out, stream);
         if (tokens >= 4096)
