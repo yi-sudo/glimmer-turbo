@@ -20,15 +20,19 @@ struct DenseProfile {
     ops::LinearProfile gate_up, down;
 };
 
+// The text model runs unfused projections (the fused split/SwiGLU ops have no Glimmer geometry).
 struct AttentionProfile {
-    ops::ProjectionProfile projection;
-    std::array<std::int32_t, 4> projection_rows;
+    ops::LinearProfile query, key, gate, value;
     ops::LinearProfile output;
+};
+
+struct TextDenseProfile {
+    ops::LinearProfile gate, up, down;
 };
 
 struct BlockProfile {
     AttentionProfile attention;
-    DenseProfile ffn;
+    TextDenseProfile ffn;
 };
 
 struct TextProfile {

@@ -51,21 +51,16 @@ public:
 
     BlockParameters block(const BlockWeights& w) const {
         const auto& a = w.attention;
-        const std::array inputs{model_.input(a.query), model_.input(a.key), model_.input(a.gate),
-                                model_.input(a.value)};
-        const std::array rows{
-            dimension(inputs[0].weight.shape[0]), dimension(inputs[1].weight.shape[0]),
-            dimension(inputs[2].weight.shape[0]), dimension(inputs[3].weight.shape[0])};
-        auto projection = ops::prepare_projection_weights(inputs);
-        (void)ops::linear_split_workspace_capacity_bytes(projection, rows, 1, 1);
         BlockParameters out;
         out.input_norm            = tensor(w.input_norm);
         out.post_attention_norm   = tensor(w.post_attention_norm);
         out.pre_feedforward_norm  = tensor(w.pre_feedforward_norm);
         out.post_feedforward_norm = tensor(w.post_feedforward_norm);
-        out.attention = AttentionParameters{std::move(projection), rows, tensor(a.query_norm),
-                                            tensor(a.key_norm), linear(a.output)};
-        out.ffn       = dense(w.ffn);
+        out.attention = AttentionParameters{linear(a.query),      linear(a.key),
+                                            linear(a.gate),       linear(a.value),
+                                            tensor(a.query_norm), tensor(a.key_norm),
+                                            linear(a.output)};
+        out.ffn       = TextDenseParameters{linear(w.ffn.gate), linear(w.ffn.up), linear(w.ffn.down)};
         return out;
     }
 

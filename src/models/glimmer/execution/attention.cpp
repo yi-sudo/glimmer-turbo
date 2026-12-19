@@ -1,7 +1,5 @@
 #include "models/glimmer/execution/attention.h"
 
-#include "ninfer/ops/linear_split.h"
-#include "ninfer/ops/rope.h"
 
 #include <stdexcept>
 
@@ -37,22 +35,6 @@ void CausalAttentionReadout::submit(MemoryArena& workspace, CudaExecutionView cu
     submit(*this);
 }
 
-std::size_t attention_projection_workspace_bytes(const AttentionProfile& parameters,
-                                                 std::int32_t first, std::int32_t last) {
-    return ops::linear_split_workspace_capacity_bytes(parameters.projection,
-                                                      parameters.projection_rows, first, last);
-}
 
-void attention_projection(const Tensor& hidden, const AttentionParameters& parameters,
-                          Tensor& query, Tensor& gate, Tensor& key, Tensor& value,
-                          MemoryArena& workspace, CudaExecutionView execution) {
-    std::array outputs{query, key, gate, value};
-    ops::linear_split(hidden, parameters.projection, outputs, workspace, execution);
-}
-
-void text_rope(const Tensor& positions, std::uint32_t head_dim, float theta, Tensor& query,
-               Tensor& key, CudaExecutionView execution) {
-    ops::rope(positions, dimension(head_dim), theta, query, key, execution);
-}
 
 } // namespace ninfer::models::glimmer::execution

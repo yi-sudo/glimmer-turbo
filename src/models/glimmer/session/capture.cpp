@@ -329,9 +329,11 @@ runtime::ContextStart SessionImpl::start_capture(SequenceHandle handle) {
         const bool host = ticket->host.has_value();
         context::prepare_capture_state(migration, *state_store, state.continuation.image,
                                        ticket->host);
-        if (!host && is_masked_draft_backend(speculative_backend))
-            migration.add_state_group(state.continuation.image, plan.dflash_local_group->offset,
-                                      plan.dflash_local_group->bytes);
+        // The sliding-window (and DFlash local) cyclic KV is mutated in place: the new write
+        // image starts as a copy of the captured one.
+        if (!host)
+            migration.add_state_group(state.continuation.image, plan.persistent_group.offset,
+                                      plan.persistent_group.bytes);
         (void)submit_context(*context_operation_, ContextWork{});
         return runtime::ContextStart::Started;
     } catch (...) {

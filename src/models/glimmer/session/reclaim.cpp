@@ -551,10 +551,9 @@ Session::recovery_points(const ContextReleaseSet& removed_device,
         const bool device = std::any_of(state_records.begin(), state_records.end(), [&](auto r) {
             return r.domain.memory == context::ContextMemory::Device && !removed.contains(r);
         });
-        if (device && is_masked_draft_backend(p.speculative_backend))
+        if (device)
             transfers.push_back(context::state_transfer_requirement(
-                p.plan.dflash_local_transfer.value(),
-                runtime::ContextTransferDirection::DeviceToDevice));
+                p.plan.persistent_transfer, runtime::ContextTransferDirection::DeviceToDevice));
         value.restores.push_back(
             {{}, std::move(transfers), record.snapshot.replay_requirements(p.directory)});
         result.push_back(
@@ -577,9 +576,9 @@ Session::recovery_target(const RequestBasePlan& base, std::uint32_t f, runtime::
     if (storage == runtime::CaptureStorage::Host)
         value.restores.back().transfers.push_back(context::state_transfer_requirement(
             impl_->plan.state_transfer, runtime::ContextTransferDirection::HostToDevice));
-    else if (is_masked_draft_backend(impl_->speculative_backend))
+    else
         value.restores.back().transfers.push_back(
-            context::state_transfer_requirement(impl_->plan.dflash_local_transfer.value(),
+            context::state_transfer_requirement(impl_->plan.persistent_transfer,
                                                 runtime::ContextTransferDirection::DeviceToDevice));
     return context::recovery_description(recovery_budget(), std::move(value));
 }
@@ -644,14 +643,13 @@ runtime::PauseCostQuote Session::pause_cost(SequenceHandle h, const PauseOption&
             return r.domain.memory == context::ContextMemory::Device &&
                    !option_released.contains(r);
         });
-        if (device && is_masked_draft_backend(p.speculative_backend) &&
+        if (device &&
             !p.state_store->can_recover_exclusively(
                 s.continuation.image,
                 context::retired_state_references(p.checkpoints, s.continuation.image, victims), 1,
                 s.pending_write))
             route.transfers.push_back(context::state_transfer_requirement(
-                p.plan.dflash_local_transfer.value(),
-                runtime::ContextTransferDirection::DeviceToDevice));
+                p.plan.persistent_transfer, runtime::ContextTransferDirection::DeviceToDevice));
         quote.recovery.push_back(std::move(route));
     }
     return quote;

@@ -31,14 +31,10 @@ public:
 
     BlockProfile block(const BlockWeights& w) const {
         const auto& a = w.attention;
-        const std::array inputs{plan_.input(a.query), plan_.input(a.key), plan_.input(a.gate),
-                                plan_.input(a.value)};
-        const std::array rows{
-            dimension(inputs[0].weight.shape[0]), dimension(inputs[1].weight.shape[0]),
-            dimension(inputs[2].weight.shape[0]), dimension(inputs[3].weight.shape[0])};
-        return BlockProfile{
-            AttentionProfile{ops::describe_projection_weights(inputs), rows, linear(a.output)},
-            dense(w.ffn)};
+        return BlockProfile{AttentionProfile{linear(a.query), linear(a.key), linear(a.gate),
+                                             linear(a.value), linear(a.output)},
+                            TextDenseProfile{linear(w.ffn.gate), linear(w.ffn.up),
+                                             linear(w.ffn.down)}};
     }
 
     qwen::VisionProfile vision(const qwen::VisionWeights& weights) const {
@@ -77,6 +73,9 @@ std::shared_ptr<const ModelProfile> describe_model_impl(const ModelDefinition& p
     out->config              = plan.config();
     out->options             = plan.options();
     out->public_tokens       = plan.resources().text.public_token_count;
+    if (out->public_tokens > out->config.text.unpadded_vocab_size)
+        throw std::invalid_argument(
+            "Glimmer tokenizer exceeds unpadded_vocab_size; padded head rows would be sampled");
     out->control_token_limit = plan.resources().text.control_tokens->size();
     const Describe describe(plan);
     const auto& w         = plan.weights();

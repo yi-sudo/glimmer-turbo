@@ -40,7 +40,7 @@ void RankProgramImpl::begin_packed_target(ComputeOperation& operation) {
     prefill_timer.start();
     operation.text = std::make_unique<execution::TextRun>(
         execution::TextExecutionView{parameters, resources.work, device.execution_view(),
-                                     resources.decoder.text_kv},
+                                     resources.decoder.text_kv, resources.state_images},
         inputs, execution::PackedPrefillUpdate{ragged}, target_bucket(), input.hidden,
         features ? &*features : nullptr);
     operation.row_finished = operation.text->start();

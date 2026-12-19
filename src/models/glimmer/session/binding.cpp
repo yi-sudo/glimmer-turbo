@@ -259,9 +259,9 @@ BindingReservation SessionImpl::start_binding(const RequestBasePlan& base, runti
             migration.clear_state();
             break;
         case StateBindingAction::Fork:
-            if (is_masked_draft_backend(speculative_backend))
-                migration.add_state_group(source_image, plan.dflash_local_group->offset,
-                                          plan.dflash_local_group->bytes);
+            // In-place cyclic KV (sliding window, DFlash local) must be copied on Fork.
+            migration.add_state_group(source_image, plan.persistent_group.offset,
+                                      plan.persistent_group.bytes);
             break;
         case StateBindingAction::Move:
             if (state_store->device_resident(source_image)) break;

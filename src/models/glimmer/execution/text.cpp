@@ -3,8 +3,13 @@
 #include "core/nvtx.h"
 #include "core/transfer.h"
 #include "models/glimmer/execution/attention.h"
+#include "models/glimmer/execution/debug_dump.h"
 #include "models/glimmer/execution/dense_mlp.h"
 #include "models/glimmer/execution/workspace.h"
+#include "ninfer/ops/cyclic_kv_append.h"
+#include "ninfer/ops/rope.h"
+#include "ninfer/ops/scalar.h"
+#include "ninfer/ops/sliding_window_attention.h"
 #include "ninfer/ops/embedding.h"
 #include "ninfer/ops/indexing.h"
 #include "ninfer/ops/linear.h"
@@ -20,9 +25,13 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace ninfer::models::glimmer::execution {
 namespace {
+
+// Largest query width of the causal sliding-window attention op.
+constexpr std::int32_t kSlidingChunk = 16;
 
 void require_shape(const Tensor& value, DType dtype, std::initializer_list<std::int32_t> shape,
                    const char* name) {
@@ -165,29 +174,45 @@ void TextRun::bind_attention_readout(std::uint32_t layer, const CausalAttentionS
 
 void TextRun::prefix() {
     const auto& cfg = view_.parameters.profile->config.text;
-    if (cfg.token_embedding_multiplier != 1.0F) {
-        // GLIMMER-TODO(M1b): multiply gathered rows by token_embedding_multiplier before embed_norm
-        throw std::logic_error("glimmer: token_embedding_multiplier not implemented");
-    }
     if (inputs_.input_embeddings) {
         // Vision is deferred; supplied embeddings must already carry embed_norm.
         const auto& embedding = *inputs_.input_embeddings;
         copy_bytes_async({residual_.data, residual_.bytes(), residual_.device},
                          {embedding.data, embedding.bytes(), embedding.device}, view_.execution);
     } else {
-        // x = RMSNorm_direct(embedding[id]); the weight (all ones) is the weightless-norm stand-in.
+        // x = RMSNorm_direct(c * embedding[id], eps) with c = token_embedding_multiplier and an
+        // all-ones gain. RMSNorm is scale invariant up to eps: RMSNorm_eps(c*e) = RMSNorm_{eps/c^2}(e)
+        // exactly, so the multiplier is applied by dividing eps by c^2 (no scalar-multiply op and
+        // no extra rounding of the BF16-exact table rows).
         auto scope = view_.workspace.scope();
         Tensor raw = view_.workspace.alloc(DType::BF16, {residual_.ne[0], residual_.ne[1]});
         ops::embedding(inputs_.ids.view({residual_.ne[1]}), view_.parameters.text.token_embedding,
                        raw, view_.execution);
-        ops::rmsnorm(raw, view_.parameters.text.embed_norm, cfg.rms_norm_eps,
-                     /*unit_offset=*/false, residual_, view_.execution);
+        const double c   = cfg.token_embedding_multiplier;
+        const auto eps   = static_cast<float>(double(cfg.rms_norm_eps) / (c * c));
+        ops::rmsnorm(raw, view_.parameters.text.embed_norm, eps, /*unit_offset=*/false, residual_,
+                     view_.execution);
     }
+    if (debug::enabled() && is_sequence(update_))
+        debug::capture("embed_out", residual_, inputs_.cache_positions.view({residual_.ne[1]}),
+                       view_.execution);
 }
 
-// Full-attention (NoPE, paged KV) layer: residual += post_attention_norm(o_proj(gate * attn)).
-void TextRun::attention(const BlockParameters& block, std::uint32_t layer,
-                        std::uint32_t compact_layer, const CausalAttentionSubmit& submit) {
+bool TextRun::dumping(std::uint32_t layer) const {
+    return layer < debug::kBranchLayers && debug::enabled() && is_sequence(update_);
+}
+
+void TextRun::dump(const char* name, const Tensor& value, std::uint32_t layer, float scale) {
+    if (!dumping(layer)) return;
+    const auto tokens = residual_.ne[1];
+    const auto label  = "L" + std::to_string(layer) + "." + name;
+    debug::capture(label.c_str(), value.view({static_cast<std::int32_t>(value.numel() / tokens),
+                                              tokens}),
+                   inputs_.cache_positions.view({tokens}), view_.execution, scale);
+}
+
+// input_norm -> q/k/gate/v projections (unfused) -> weightless per-head q/k RMSNorm.
+TextRun::Projected TextRun::project_attention(const BlockParameters& block, std::uint32_t layer) {
     auto& work        = view_.workspace;
     const auto cuda   = view_.execution;
     const auto& cfg   = view_.parameters.profile->config.text;
@@ -197,55 +222,188 @@ void TextRun::attention(const BlockParameters& block, std::uint32_t layer,
     const auto dim    = dimension(attn.head_dim);
     const auto heads  = dimension(attn.num_attention_heads);
     const auto kv     = dimension(attn.num_key_value_heads);
-    if (cfg.layer_uses_rope[layer]) {
-        // GLIMMER-TODO(M1b): RoPE on a paged full-attention layer (the checkpoint has none).
-        throw std::logic_error("glimmer: RoPE on a full-attention layer not implemented");
-    }
 
     const auto projection = workspace::text_attention_projection(work, cfg, tokens);
     Tensor normalized     = projection.hidden;
     ops::rmsnorm(residual_, block.input_norm, cfg.rms_norm_eps, true, normalized, cuda);
+    dump("input_ln", normalized, layer);
     Tensor query = projection.query;
     Tensor gate  = projection.gate;
     Tensor key   = projection.key;
     Tensor value = projection.value;
-    attention_projection(normalized, p, query, gate, key, value, work, cuda);
-    query = query.view({dim, heads, tokens});
-    gate  = gate.view({dim, heads, tokens});
-    key   = key.view({dim, kv, tokens});
-
+    for (auto [weight, out] : {std::pair{&p.query, &query}, std::pair{&p.key, &key},
+                               std::pair{&p.gate, &gate}, std::pair{&p.value, &value}}) {
+        auto call = work.scope();
+        ops::linear(normalized, weight->weight, *out, weight->policy, work, cuda);
+    }
     const auto results = workspace::text_attention_results(work, cfg, tokens);
-    Tensor q           = results.normalized_query.view({dim, heads, tokens});
-    Tensor k           = results.normalized_key.view({dim, kv, tokens});
-    Tensor a           = results.attention.view({dim, heads, tokens});
-    // Weightless per-head norms: all-ones direct gain. The qk_scale_factor is in the softmax scale.
-    ops::rmsnorm(query, p.query_norm, cfg.rms_norm_eps, false, q, cuda);
-    ops::rmsnorm(key, p.key_norm, cfg.rms_norm_eps, false, k, cuda);
+    Projected out{results.normalized_query.view({dim, heads, tokens}),
+                  results.normalized_key.view({dim, kv, tokens}), value.view({dim, kv, tokens}),
+                  gate.view({dim, heads, tokens}), results.attention.view({dim, heads, tokens})};
+    // Weightless per-head norms: all-ones direct gain. qk_scale_factor is in the softmax scale.
+    ops::rmsnorm(query.view({dim, heads, tokens}), p.query_norm, cfg.rms_norm_eps, false,
+                 out.query, cuda);
+    ops::rmsnorm(key.view({dim, kv, tokens}), p.key_norm, cfg.rms_norm_eps, false, out.key, cuda);
+    dump("q_normed", out.query, layer, cfg.qk_scale_factor);
+    dump("k_normed", out.key, layer);
+    dump("v", out.value, layer);
+    return out;
+}
+
+// gate * attention -> o_proj -> post_attention_norm -> residual add.
+void TextRun::attention_tail(const BlockParameters& block, std::uint32_t layer, Projected& t) {
+    auto& work        = view_.workspace;
+    const auto cuda   = view_.execution;
+    const auto& cfg   = view_.parameters.profile->config.text;
+    const auto tokens = residual_.ne[1];
+    dump("attn_ctx", t.attention, layer);
+    ops::sigmoid_mul(t.gate, t.attention, cuda);
+    dump("attn_gated", t.attention, layer);
+    const auto branch = workspace::sandwich_branch(work, cfg, tokens);
+    Tensor delta      = branch.delta;
+    {
+        auto call = work.scope();
+        ops::linear(t.attention.view({dimension(cfg.attention.query_width()), tokens}),
+                    block.attention.output.weight, delta, block.attention.output.policy, work,
+                    cuda);
+    }
+    Tensor post = branch.normalized;
+    ops::rmsnorm(delta, block.post_attention_norm, cfg.post_norm_eps, true, post, cuda);
+    dump("attn_out_pre", delta, layer);
+    dump("attn_out_post", post, layer);
+    ops::residual_add(post, residual_, cuda);
+    dump("resid_mid", residual_, layer);
+}
+
+// Full-attention (NoPE, paged KV) layer.
+void TextRun::attention(const BlockParameters& block, std::uint32_t layer,
+                        std::uint32_t compact_layer, const CausalAttentionSubmit& submit) {
+    auto& work       = view_.workspace;
+    const auto cuda  = view_.execution;
+    const auto& cfg  = view_.parameters.profile->config.text;
+    const auto& attn = cfg.attention;
+    if (cfg.layer_uses_rope[layer])
+        throw std::logic_error("glimmer: RoPE on a full-attention layer is not supported");
+    if (std::holds_alternative<ReplayRecords>(update_))
+        // GLIMMER-TODO(M2): verify (W>1) on full layers uses the provisional paged suffix; it is
+        // untested until speculative decoding is enabled.
+        throw std::logic_error("glimmer: speculative verify is not implemented (M2)");
+    auto t            = project_attention(block, layer);
+    const auto tokens = residual_.ne[1];
+    const auto dim    = dimension(attn.head_dim);
+    const auto heads  = dimension(attn.num_attention_heads);
+    const auto kv     = dimension(attn.num_key_value_heads);
     if (const auto* packed = std::get_if<PackedPrefillUpdate>(&update_)) {
         const auto scale =
             static_cast<float>(double(cfg.qk_scale_factor) / std::sqrt(double(attn.head_dim)));
         ops::causal_softmax_attention(
-            q, k, value.view({dim, kv, tokens}), packed->ragged,
-            inputs_.cache_positions.view({tokens}), inputs_.kv_table_rows, {dim, heads, kv}, scale,
-            view_.cache.batch_layer_view(compact_layer), bucket_, work, a, cuda);
+            t.query, t.key, t.value, packed->ragged, inputs_.cache_positions.view({tokens}),
+            inputs_.kv_table_rows, {dim, heads, kv}, scale,
+            view_.cache.batch_layer_view(compact_layer), bucket_, work, t.attention, cuda);
     } else {
+        const auto projection = workspace::TextAttentionProjectionRoots{
+            {}, {}, {}, {}, t.value.view({dim * kv, tokens})};
+        const auto results = workspace::TextAttentionResultRoots{
+            t.query.view({dim * heads, tokens}), t.key.view({dim * kv, tokens}),
+            t.attention.view({dim * heads, tokens})};
         auto readout = attention_readout(view_, inputs_, compact_layer, projection, results);
         if (submit)
             readout.submit(work, cuda, submit);
         else
             readout.execute(bucket_, work, cuda);
     }
-    ops::sigmoid_mul(gate, a, cuda);
-    const auto branch = workspace::sandwich_branch(work, cfg, tokens);
-    Tensor delta      = branch.delta;
+    attention_tail(block, layer, t);
+}
+
+// One causal sliding-window attention call (T <= 16) followed by the commit of its columns to the
+// cyclic KV. The commit comes after the attention: a committed column overwrites slot p mod W,
+// which still holds a key visible to earlier queries of the same call.
+void TextRun::sliding_window(const Tensor& q, const Tensor& k, const Tensor& v,
+                             const Tensor& positions, const Tensor& valid, const Tensor& offsets,
+                             std::uint32_t compact_layer, Tensor& out) {
+    const auto& cfg  = view_.parameters.profile->config.text;
+    const auto& attn = cfg.attention;
+    const ops::AttentionHeadGeometry geometry{dimension(attn.head_dim),
+                                              dimension(attn.num_attention_heads),
+                                              dimension(attn.num_key_value_heads)};
+    const auto scale =
+        static_cast<float>(double(cfg.qk_scale_factor) / std::sqrt(double(attn.head_dim)));
+    auto cache = view_.states.sliding_layer(compact_layer, offsets);
     {
-        auto call = work.scope();
-        ops::linear(a.view({dimension(attn.query_width()), tokens}), p.output.weight, delta,
-                    p.output.policy, work, cuda);
+        auto call = view_.workspace.scope();
+        ops::causal_sliding_window_attention(q, k, v, positions, valid, geometry,
+                                             cfg.sliding_window, scale, cache, sliding_bucket(),
+                                             view_.workspace, out, view_.execution);
     }
-    Tensor post = branch.normalized;
-    ops::rmsnorm(delta, block.post_attention_norm, cfg.post_norm_eps, true, post, cuda);
-    ops::residual_add(post, residual_, cuda);
+    ops::cyclic_kv_append_prefix_hkv2(k, v, positions, valid, cache, view_.execution);
+}
+
+// Sliding-window (RoPE, cyclic KV in the StateImage) layer.
+void TextRun::sliding_attention(const BlockParameters& block, std::uint32_t layer,
+                                std::uint32_t compact_layer) {
+    const auto cuda  = view_.execution;
+    const auto& cfg  = view_.parameters.profile->config.text;
+    const auto& attn = cfg.attention;
+    if (std::holds_alternative<ReplayRecords>(update_))
+        // GLIMMER-TODO(M2): verify (W>1) must record chunk K/V in SwaVerifyRecords and leave the
+        // cyclic KV untouched; the accepted prefix is committed by the commit fold.
+        throw std::logic_error("glimmer: sliding-window speculative verify is not implemented (M2)");
+    auto t            = project_attention(block, layer);
+    const auto tokens = residual_.ne[1];
+    const auto dim    = dimension(attn.head_dim);
+    const auto heads  = dimension(attn.num_attention_heads);
+    const auto kv     = dimension(attn.num_key_value_heads);
+    const auto flat_positions = inputs_.cache_positions.view({tokens});
+    if (cfg.layer_uses_rope[layer])
+        ops::rope(flat_positions, dim, cfg.rope_theta, t.query, t.key, cuda);
+    dump("q_rope", t.query, layer, cfg.qk_scale_factor);
+    dump("k_rope", t.key, layer);
+
+    if (std::holds_alternative<StepUpdate>(update_)) {
+        const auto batch = inputs_.ids.ne[1];
+        if (!inputs_.valid_columns.data)
+            throw std::invalid_argument("glimmer sliding step requires valid columns");
+        Tensor out = t.attention.view({dim, heads, 1, batch});
+        sliding_window(t.query.view({dim, heads, 1, batch}), t.key.view({dim, kv, 1, batch}),
+                       t.value.view({dim, kv, 1, batch}), inputs_.cache_positions,
+                       inputs_.valid_columns, inputs_.state_destination_offsets, compact_layer,
+                       out);
+    } else {
+        // One sequence (SequenceUpdate) or the segments of a packed prefill, each in sub-chunks.
+        std::vector<std::pair<std::int32_t, std::int32_t>> segments;
+        if (const auto* packed = std::get_if<PackedPrefillUpdate>(&update_)) {
+            for (std::int32_t s = 0; s < packed->ragged.num_seqs(); ++s)
+                segments.emplace_back(packed->ragged.segment_begin(s),
+                                      packed->ragged.segment_length(s));
+        } else {
+            if (inputs_.valid_columns.data && inputs_.active_tokens &&
+                inputs_.active_tokens != static_cast<std::uint32_t>(tokens))
+                throw std::invalid_argument("glimmer sliding sequence requires all columns valid");
+            segments.emplace_back(0, tokens);
+        }
+        auto scope   = view_.workspace.scope();
+        Tensor valid = view_.workspace.alloc(DType::I32, {1});
+        std::int32_t current = -1;
+        for (std::size_t s = 0; s < segments.size(); ++s) {
+            const auto [begin, length] = segments[s];
+            const auto offsets = inputs_.state_destination_offsets.slice(0, std::int32_t(s), 1);
+            for (std::int32_t at = 0; at < length; at += kSlidingChunk) {
+                const auto width = std::min(kSlidingChunk, length - at);
+                const auto first = begin + at;
+                if (width != current) {
+                    ops::set_i32_scalar(valid, width, cuda);
+                    current = width;
+                }
+                Tensor out = t.attention.slice(2, first, width).view({dim, heads, width, 1});
+                sliding_window(t.query.slice(2, first, width).view({dim, heads, width, 1}),
+                               t.key.slice(2, first, width).view({dim, kv, width, 1}),
+                               t.value.slice(2, first, width).view({dim, kv, width, 1}),
+                               flat_positions.slice(0, first, width).view({width, 1}), valid,
+                               offsets, compact_layer, out);
+            }
+        }
+    }
+    attention_tail(block, layer, t);
 }
 
 void TextRun::mixer(std::uint32_t layer, const CausalAttentionSubmit& submit) {
@@ -256,10 +414,10 @@ void TextRun::mixer(std::uint32_t layer, const CausalAttentionSubmit& submit) {
                             nvtx::Category::Attention, layer);
     auto scope = view_.workspace.scope();
     if (config.layer_types[layer] == AttentionKind::Sliding) {
-        // GLIMMER-TODO(M1b): sliding-window attention branch (Sequence/Packed: chunk attention over
-        // cyclic + chunk K/V and per-segment commit of the last W columns; Step: direct cyclic
-        // write; Verify: write SwaVerifyRecords, cyclic untouched). RoPE applies here only.
-        throw std::logic_error("glimmer: sliding-window attention not implemented");
+        if (submit)
+            throw std::invalid_argument("glimmer sliding layers have no bucketed readout");
+        sliding_attention(block, layer, config.compact_layer_indices[layer]);
+        return;
     }
     attention(block, layer, config.compact_layer_indices[layer], submit);
 }
@@ -275,8 +433,19 @@ void TextRun::post_mixer(std::uint32_t layer) {
     Tensor h   = workspace::post_mixer_hidden(view_.workspace, config, residual_.ne[1]);
     ops::rmsnorm(residual_, block.pre_feedforward_norm, config.rms_norm_eps, true, h,
                  view_.execution);
+    dump("pre_ff_norm", h, layer);
+    BranchObserver observe;
+    if (dumping(layer))
+        observe = [this, layer](const char* name, const Tensor& value) {
+            dump(name, value, layer);
+        };
     dense_mlp(h, block.ffn, block.post_feedforward_norm, config.post_norm_eps, residual_,
-              view_.workspace, view_.execution);
+              view_.workspace, view_.execution, observe);
+    if (debug::enabled() && is_sequence(update_)) {
+        const auto label = "resid." + std::to_string(layer);
+        debug::capture(label.c_str(), residual_, inputs_.cache_positions.view({residual_.ne[1]}),
+                       view_.execution);
+    }
 }
 
 void TextRun::capture_features(std::uint32_t layer) {
@@ -310,6 +479,9 @@ void TextRun::finish() {
     // The final norm uses the direct gain w (not 1+w).
     ops::rmsnorm(residual_, parameters.text.final_norm,
                  parameters.profile->config.text.rms_norm_eps, false, hidden, view_.execution);
+    if (debug::enabled() && is_sequence(update_))
+        debug::capture("final_norm", hidden, inputs_.cache_positions.view({residual_.ne[1]}),
+                       view_.execution);
 }
 
 bool TextRun::start() {

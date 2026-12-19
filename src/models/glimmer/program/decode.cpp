@@ -240,7 +240,7 @@ void RankProgramImpl::begin_target(ComputeOperation& operation) {
     if (!forward) gpu_timer.begin_target();
     operation.text = std::make_unique<execution::TextRun>(
         execution::TextExecutionView{parameters, resources.work, device.execution_view(),
-                                     resources.decoder.text_kv},
+                                     resources.decoder.text_kv, resources.state_images},
         std::move(inputs), update, bucket, input.hidden, features ? &*features : nullptr);
     operation.row_finished = operation.text->start();
 }

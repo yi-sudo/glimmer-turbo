@@ -144,10 +144,9 @@ SessionImpl::inspect_source(const RequestBasePlan& base, std::optional<Checkpoin
     candidate.local_device = restores.empty();
     candidate.transfers.insert(candidate.transfers.end(), restores.begin(), restores.end());
     if (state_store->device_resident(record.continuation().image) &&
-        candidate.state_action == StateBindingAction::Fork &&
-        is_masked_draft_backend(speculative_backend))
+        candidate.state_action == StateBindingAction::Fork)
         candidate.transfers.push_back(context::state_transfer_requirement(
-            plan.dflash_local_transfer.value(), runtime::ContextTransferDirection::DeviceToDevice));
+            plan.persistent_transfer, runtime::ContextTransferDirection::DeviceToDevice));
     const auto tail = [&](const context::HistoryDirectory& histories,
                           const context::HistoryBindingDemand& demand) {
         auto copies = context::history_tail_requirements(histories, demand);

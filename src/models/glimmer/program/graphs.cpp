@@ -278,7 +278,7 @@ std::unique_ptr<execution::TextRun> target_run(RankProgramImpl& p,
     }
     return std::make_unique<execution::TextRun>(
         execution::TextExecutionView{p.parameters, resources.work, p.device.execution_view(),
-                                     resources.decoder.text_kv},
+                                     resources.decoder.text_kv, resources.state_images},
         std::move(inputs), update, bucket, input.hidden, features ? &*features : nullptr);
 }
 
@@ -319,8 +319,8 @@ ResidentTargetCapture bind_resident(RankProgramImpl& p, ops::ContextBucketRange 
         run->prefix();
         std::size_t next = 0;
         for (std::uint32_t layer = 0; layer < p.parameters.text.layers.size(); ++layer) {
-            // GLIMMER-TODO(M1b): sliding layers have no paged readout; their graph capture comes
-            // with the sliding-window attention branch (mixer() throws until then).
+            // Sliding layers have no bucketed readout: the causal sliding-window op launches with a
+            // fixed bucket and reads positions/offsets from the frame at replay.
             if (p.parameters.profile->config.text.layer_types[layer] == AttentionKind::Full)
                 run->mixer(layer, [&](const auto& actual) {
                     record_readout(record, expected.at(next++), actual);

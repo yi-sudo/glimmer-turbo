@@ -24,9 +24,9 @@ using LinearParameters = ops::SingleProjectionWeight;
     return static_cast<std::int32_t>(value);
 }
 
+// Unfused projections: the fused linear_split / linear_swiglu ops have no Glimmer geometry.
 struct AttentionParameters {
-    ops::ProjectionWeights projection;
-    std::array<std::int32_t, 4> projection_rows;
+    LinearParameters query, key, gate, value;
     Tensor query_norm, key_norm;
     LinearParameters output;
 };
@@ -34,7 +34,7 @@ struct AttentionParameters {
 struct BlockParameters {
     Tensor input_norm, post_attention_norm, pre_feedforward_norm, post_feedforward_norm;
     AttentionParameters attention;
-    DenseParameters ffn;
+    TextDenseParameters ffn;
 };
 
 struct TextParameters {

@@ -2,49 +2,68 @@
 
 #include "core/layout.h"
 #include "ninfer/ops/linear.h"
-#include "ninfer/ops/linear_swiglu.h"
 #include "ninfer/ops/residual_add.h"
 #include "ninfer/ops/rmsnorm.h"
+#include "ninfer/ops/silu_mul.h"
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace ninfer::models::glimmer::execution {
 
-std::size_t dense_mlp_workspace_bytes(const DenseProfile& parameters, std::int32_t first,
+std::size_t dense_mlp_workspace_bytes(const TextDenseProfile& parameters, std::int32_t first,
                                       std::int32_t last) {
     if (first <= 0 || last < first) {
         throw std::invalid_argument("Dense MLP: invalid column interval");
     }
-    const auto& gu   = parameters.gate_up;
+    const auto& gate = parameters.gate;
+    const auto& up   = parameters.up;
     const auto& down = parameters.down;
+    const auto linear_bytes = [&](const ops::LinearProfile& p) {
+        return ops::linear_workspace_capacity_bytes(p.qtype, p.n, p.k, p.policy, first, last);
+    };
     WorkspaceLayoutBuilder layout;
-    (void)layout.alloc(DType::BF16, {gu.n / 2, last});
+    (void)layout.alloc(DType::BF16, {gate.n, last}); // gate projection
+    (void)layout.alloc(DType::BF16, {up.n, last});   // up projection
     {
         auto scope = layout.scope();
-        (void)layout.alloc_bytes(ops::linear_swiglu_workspace_capacity_bytes(
-            gu.qtype, gu.n, gu.k, parameters.gate_up.policy, first, last));
+        (void)layout.alloc_bytes(std::max(linear_bytes(gate), linear_bytes(up)));
     }
+    (void)layout.alloc(DType::BF16, {gate.n, last}); // silu(gate) * up
     (void)layout.alloc(DType::BF16, {down.n, last}); // down-projection output
     (void)layout.alloc(DType::BF16, {down.n, last}); // post-feedforward norm output
     {
         auto scope = layout.scope();
-        (void)layout.alloc_bytes(ops::linear_workspace_capacity_bytes(
-            down.qtype, down.n, down.k, parameters.down.policy, first, last));
+        (void)layout.alloc_bytes(linear_bytes(down));
     }
     return layout.peak_bytes(1);
 }
 
-void dense_mlp(const Tensor& hidden, const DenseParameters& parameters, const Tensor& post_norm,
-               float post_norm_eps, Tensor& residual, MemoryArena& workspace,
-               CudaExecutionView execution) {
+void dense_mlp(const Tensor& hidden, const TextDenseParameters& parameters,
+               const Tensor& post_norm, float post_norm_eps, Tensor& residual,
+               MemoryArena& workspace, CudaExecutionView execution,
+               const BranchObserver& observe) {
     auto scope         = workspace.scope();
     const auto columns = hidden.ne[1];
-    const auto& gu     = parameters.gate_up.weight;
     const auto& down   = parameters.down.weight;
-    Tensor activation  = workspace.alloc(DType::BF16, {gu.n / 2, columns});
+    const auto width   = parameters.gate.weight.n;
+    Tensor gate        = workspace.alloc(DType::BF16, {width, columns});
+    Tensor up          = workspace.alloc(DType::BF16, {width, columns});
     {
         auto call = workspace.scope();
-        ops::linear_swiglu(hidden, gu, activation, parameters.gate_up.policy, workspace, execution);
+        ops::linear(hidden, parameters.gate.weight, gate, parameters.gate.policy, workspace,
+                    execution);
+    }
+    {
+        auto call = workspace.scope();
+        ops::linear(hidden, parameters.up.weight, up, parameters.up.policy, workspace, execution);
+    }
+    Tensor activation = workspace.alloc(DType::BF16, {width, columns});
+    ops::silu_mul(gate, up, activation, execution);
+    if (observe) {
+        observe("mlp_gate", gate);
+        observe("mlp_up", up);
+        observe("mlp_act", activation);
     }
     Tensor delta      = workspace.alloc(DType::BF16, {down.n, columns});
     Tensor normalized = workspace.alloc(DType::BF16, {down.n, columns});
@@ -53,6 +72,10 @@ void dense_mlp(const Tensor& hidden, const DenseParameters& parameters, const Te
         ops::linear(activation, down, delta, parameters.down.policy, workspace, execution);
     }
     ops::rmsnorm(delta, post_norm, post_norm_eps, /*unit_offset=*/true, normalized, execution);
+    if (observe) {
+        observe("mlp_out_pre", delta);
+        observe("mlp_out_post", normalized);
+    }
     ops::residual_add(normalized, residual, execution);
 }
 

@@ -76,8 +76,10 @@ struct SessionPlan {
     KvCacheStorage kv_storage           = KvCacheStorage::BFloat16;
     ProposalHead proposal_head          = ProposalHead::Full;
     TransferWork state_transfer;
-    std::optional<LayoutRegion> dflash_local_group;
-    std::optional<TransferWork> dflash_local_transfer;
+    // In-place-mutated StateImage region (main sliding-window cyclic KV, plus the DFlash local
+    // cyclic KV when present). Fork/Capture copy it into a new destination image.
+    LayoutRegion persistent_group;
+    TransferWork persistent_transfer;
     std::uint32_t vision_max_features = 0;
     bool causal_scoring               = false;
 };

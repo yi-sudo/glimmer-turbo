@@ -38,7 +38,7 @@ __global__ void cyclic_append_kernel(const __nv_bfloat16* __restrict__ k,
     const std::int64_t src =
         d + std::int64_t(kHeadDim) * (head + kKVHeads * (token + std::int64_t(width) * batch));
     const int position     = positions[std::int64_t(width) * batch + token];
-    const std::int64_t dst = kv::cyclic_offset<kHeadDim, Capacity>(position, head, padded, d);
+    const std::int64_t dst = detail::kv::cyclic_offset<kHeadDim, Capacity>(position, head, padded, d);
     auto* row_k            = cache_k + offsets[batch] / std::int64_t(sizeof(__nv_bfloat16));
     auto* row_v            = cache_v + offsets[batch] / std::int64_t(sizeof(__half));
     const int4 key         = *reinterpret_cast<const int4*>(&k[src]);

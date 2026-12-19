@@ -2,6 +2,7 @@
 
 #include "models/glimmer/execution/attention.h"
 #include "models/glimmer/state/decoder_state.h"
+#include "models/glimmer/state/state_image.h"
 #include "models/glimmer/state/swa_stubs.h"
 
 #include <cstdint>
@@ -16,15 +17,17 @@ struct TextExecutionView {
     MemoryArena& workspace;
     CudaExecutionView execution;
     // Paged KV of the 13 full-attention layers (compact layer index).
-    // GLIMMER-TODO(M1b): add the cyclic KV view of the 39 sliding layers.
     const PagedKVCache& cache;
+    // StateImages: the cyclic KV of the 39 sliding layers lives in each record (compact index).
+    const StateImageViews& states;
 };
 
 // Contiguous ids/cache_positions I32 [W,B], RoPE positions I32 [W*B] or [W*B,3],
-// valid_columns/kv_table_rows I32 [B], and State byte offsets I64 [B]. SequenceUpdate
-// uses Host byte offsets; ReplayRecords only reads source records. The State offsets are carried for
-// the sliding-window cyclic KV (GLIMMER-TODO(M1b)); nothing consumes them yet. Embeddings, when supplied,
-// are immutable BF16 [H,W,B] with visual replacements already applied.
+// valid_columns/kv_table_rows I32 [B], and Device State byte offsets I64 [B] (also for
+// SequenceUpdate, whose Host offsets equal row 0). The sliding layers read and update their cyclic
+// KV in place in the destination record; the session copies the persistent group into a new
+// destination before it differs from the source. Embeddings, when supplied, are immutable BF16
+// [H,W,B] with visual replacements already applied.
 struct TextInputs {
     Tensor ids;
     Tensor cache_positions;
@@ -40,8 +43,10 @@ struct TextInputs {
 // SequenceUpdate publishes a complete B=1 sequence; its sole valid extent is W. StepUpdate
 // publishes one transition per row, all with valid extent one. ReplayRecords leaves master state
 // unchanged and records every valid transition for the caller's later accepted-prefix fold.
-// Missing valid_columns means every column is valid. Only the full-attention layers (paged KV) run
-// today; a sliding layer throws (GLIMMER-TODO(M1b)).
+// Missing valid_columns means every column is valid (SequenceUpdate/PackedPrefill only).
+// Sliding layers: Sequence/Packed attend in sub-chunks of at most 16 tokens (the causal
+// sliding-window op limit) and commit each sub-chunk to the cyclic KV before the next; Step
+// attends then writes its one column. ReplayRecords on a sliding layer is GLIMMER-TODO(M2).
 struct SequenceUpdate {
     std::int64_t source_offset;
     std::int64_t destination_offset;
@@ -105,8 +110,25 @@ public:
 private:
     enum class Stage : std::uint8_t { Idle, Layer, Done, Cancelled };
 
+    struct Projected {
+        Tensor query, key, value, gate, attention;
+    };
+    Projected project_attention(const BlockParameters&, std::uint32_t layer);
     void attention(const BlockParameters&, std::uint32_t layer, std::uint32_t compact_layer,
                    const CausalAttentionSubmit&);
+    void sliding_attention(const BlockParameters&, std::uint32_t layer,
+                           std::uint32_t compact_layer);
+    void sliding_window(const Tensor& q, const Tensor& k, const Tensor& v, const Tensor& positions,
+                        const Tensor& valid, const Tensor& offsets, std::uint32_t compact_layer,
+                        Tensor& out);
+    void attention_tail(const BlockParameters&, std::uint32_t layer, Projected&);
+    void dump(const char* name, const Tensor& value, std::uint32_t layer, float scale = 1.0F);
+    [[nodiscard]] bool dumping(std::uint32_t layer) const;
+    // The causal sliding-window op takes its launch plan from the query width only; a fixed bucket
+    // covering the whole context keeps eager and captured launches identical.
+    [[nodiscard]] ops::ContextBucket sliding_bucket() const {
+        return ops::ContextBucketRange::through(view_.cache.max_context()).last;
+    }
     void complete_layer();
 
     TextExecutionView view_;

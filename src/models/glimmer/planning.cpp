@@ -193,15 +193,12 @@ SessionPlan plan_session(const SequencePlan& sequence) {
     out.causal_scoring      = source.causal_scoring;
     out.vision_max_features = source.workspace.vision ? source.workspace.vision->max_features : 0;
     const auto& image       = source.persistent.state_images;
-    // GLIMMER-TODO(M1b): session changes for sliding-window state: the cyclic KV must be part of the
-    // StateImage transfer (checkpoint/restore, host spill) and of the prefix-cache identity; the
-    // Qwen session logic that snapshots/restores per-frontier state needs a decision for SWA
-    // (rewind within the window is only valid while no column of the window was overwritten).
+    // The sliding-window cyclic KV is part of the StateImage (whole-image Host transfer) and of
+    // the persistent-copy group (Fork/Capture copy it, since execution mutates it in place).
+    // A State at frontier F holds the window [F-W, F): restoring at F is exact, rewinding is not.
     out.state_transfer      = image.images.transfer_work();
-    if (image.dflash_local) {
-        out.dflash_local_group    = image.dflash_local->group;
-        out.dflash_local_transfer = TransferWork{image.dflash_local->group.bytes, 1};
-    }
+    out.persistent_group    = image.persistent_copy;
+    out.persistent_transfer = TransferWork{image.persistent_copy.bytes, 1};
     out.context = context_spec(source);
     out.kv_pools.push_back({kTextKvPool, "text"});
     if (source.persistent.dflash && source.persistent.dflash->full)

@@ -1,6 +1,8 @@
 #pragma once
 
+#include "models/glimmer/execution/debug_dump.h"
 #include "models/glimmer/execution/parameters.h"
+#include "ninfer/ops/logit_softcap.h"
 #include "ninfer/ops/linear.h"
 #include "ninfer/ops/linear_add.h"
 #include "ninfer/ops/linear_swiglu.h"
@@ -27,20 +29,25 @@ inline void project_swiglu(const Tensor& input, const LinearParameters& p, Tenso
     ops::linear_swiglu(input, p.weight, output, p.policy, workspace, execution);
 }
 
-// Text output head: logits = softcap * tanh(output_multiplier * (hidden . W) / softcap).
-// GLIMMER-TODO(M1b): fuse (or follow the projection with) the output_multiplier scale and the
-// final_logit_softcapping tanh, and apply output_head_multiplier when the head is stored
-// unscaled. Until then the projection is not usable for sampling, so refuse.
+// Text output head: logits = softcap * tanh(output_multiplier * output_head_multiplier *
+// (hidden . W) / softcap). The head projection rounds z = hidden.W once to BF16; the pre-scaled
+// softcap then computes FP32(z) * multiplier (one FP32 rounding) and the tanh in FP32 and rounds
+// the result once to BF16 (the official BF16 model rounds after each of *mult, /cap, tanh, *cap).
+// Rows >= unpadded_vocab_size are the zero padding rows of the NVFP4 head (logit exactly 0); they
+// are outside the sampling domain (public tokens <= unpadded_vocab_size, checked at load).
 inline void project_output_head(const Tensor& input, const TextParameters& text,
                                 const TextConfig& config, Tensor& output, MemoryArena& workspace,
                                 CudaExecutionView execution) {
-    (void)text;
-    (void)config;
-    (void)input;
-    (void)output;
-    (void)workspace;
-    (void)execution;
-    throw std::logic_error("glimmer: output head scale and logit softcap not implemented");
+    project(input, text.output_head, output, workspace, execution);
+    const auto columns = output.ne[1];
+    const auto rows    = static_cast<std::int32_t>(config.unpadded_vocab_size);
+    if (debug::enabled())
+        debug::capture_logits_raw(output.slice(1, columns - 1, 1), rows, execution);
+    const auto scale = static_cast<float>(double(config.output_multiplier) *
+                                          double(config.output_head_multiplier));
+    ops::logit_softcap(output, scale, config.final_logit_softcapping, output, execution);
+    if (debug::enabled())
+        debug::capture_logits_final(output.slice(1, columns - 1, 1), rows, execution);
 }
 
 } // namespace ninfer::models::glimmer::execution

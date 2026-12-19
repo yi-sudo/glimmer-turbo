@@ -59,8 +59,11 @@ ResourceLayout persistent_layout(const SequencePlanImpl& plan) {
         .kv_storage         = plan.kv_storage,
         .kv_table_rows      = dimension(plan.max_concurrency),
     };
-    // GLIMMER-TODO(M1b): add the main sliding-window cyclic KV (39 layers) to the state image.
-    spec.state_images = {.hidden = dimension(config.hidden_size)};
+    spec.state_images = {.hidden  = dimension(config.hidden_size),
+                         .sliding = {.layers   = config.sliding_layers,
+                                     .capacity = config.sliding_window,
+                                     .kv_heads = dimension(config.attention.num_key_value_heads),
+                                     .head_dim = dimension(config.attention.head_dim)}};
     if (plan.speculative_backend != SpeculativeBackend::None) {
         spec.replay_records =
             SwaVerifyRecordSpec{.width = static_cast<std::int32_t>(plan.draft_window + 1)};
@@ -146,17 +149,17 @@ WorkspaceSpec build_workspace_plan(const SequencePlanImpl& plan) {
                 auto stage = layout.scope();
                 const auto& attention = block.attention;
                 (void)workspace::text_attention_projection(layout, config, last);
-                scratch(layout,
-                        execution::attention_projection_workspace_bytes(attention, first, last));
+                for (const auto* p : {&attention.query, &attention.key, &attention.gate,
+                                      &attention.value})
+                    linear_scratch(layout, *p, first, last);
                 (void)workspace::text_attention_results(layout, config, last);
                 const ops::AttentionHeadGeometry geometry{
                     dimension(config.attention.head_dim),
                     dimension(config.attention.num_attention_heads),
                     dimension(config.attention.num_key_value_heads)};
-                // The paged global-attention scratch is sized for every layer; sliding layers use
-                // it as a conservative placeholder until their own scratch is known.
-                // GLIMMER-TODO(M1b): size the sliding-window attention scratch (ragged prefill, step
-                // and verify) per sliding layer once its execution exists.
+                // Full layers: paged causal attention. Sliding layers: causal sliding-window
+                // attention, at most 16 query columns per call (prefill runs in sub-chunks), with
+                // a scalar valid-column count. Every layer reserves the larger of the two.
                 auto bytes = ops::causal_softmax_attention_workspace_capacity_bytes(
                     geometry, plan.kv_storage, buckets, batch_size, min_width, max_width,
                     plan.multiprocessor_count);
@@ -165,6 +168,15 @@ WorkspaceSpec build_workspace_plan(const SequencePlanImpl& plan) {
                         bytes, ops::causal_softmax_attention_ragged_workspace_capacity_bytes(
                                    geometry, plan.kv_storage, buckets, first, last, 1, batch_max,
                                    plan.multiprocessor_count));
+                const auto swa_batch = path == AttentionWorkspacePath::Prefill ? 1 : batch_size;
+                const auto swa_min   = path == AttentionWorkspacePath::Prefill ? 1 : min_width;
+                const auto swa_max   = std::min<std::int32_t>(
+                    path == AttentionWorkspacePath::Prefill ? last : max_width, 16);
+                bytes = std::max(bytes,
+                                 256 + ops::causal_sliding_window_attention_workspace_capacity_bytes(
+                                           geometry, config.sliding_window,
+                                           ops::ContextBucketRange(buckets.last), swa_batch,
+                                           swa_min, std::max(swa_min, swa_max)));
                 scratch(layout, bytes);
                 (void)workspace::sandwich_branch(layout, config, last);
                 linear_scratch(layout, attention.output, first, last);
@@ -464,6 +476,15 @@ void validate_target_options(const execution::ModelProfile& profile, DeviceConte
     }
     if (options.max_concurrency == 0) {
         throw std::invalid_argument("max_concurrency must be positive");
+    }
+    if (options.speculative.backend != SpeculativeBackend::None) {
+        // GLIMMER-TODO(M2): DFlash-2 needs the sliding-window verify records and commit fold.
+        throw std::invalid_argument(
+            "Glimmer does not support speculative decoding yet; run with --spec none");
+    }
+    if (options.kv_cache != KvCacheStorage::BFloat16) {
+        throw std::invalid_argument(
+            "Glimmer global-layer attention (head_dim 128) supports only --kv-dtype bf16");
     }
     switch (options.speculative.backend) {
     case SpeculativeBackend::None:
