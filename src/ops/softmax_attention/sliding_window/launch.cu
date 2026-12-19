@@ -130,8 +130,8 @@ void launch_causal_sliding_window_attention(const Tensor& q, const Tensor& query
                                             Tensor& partial_acc, Tensor& partial_m,
                                             Tensor& partial_l, Tensor& out, cudaStream_t stream) {
     constexpr int KVHeads = 2;
-    constexpr int Group   = 8;
-    const auto launch     = [&]<int KeyBlock>() {
+    // glimmer smoke: Group = Hq/Hkv is a template argument (8 for (16,2), 16 for (32,2)).
+    const auto launch     = [&]<int KeyBlock, int Group>() {
         dispatch_tokens(plan.tokens, [&]<int Tokens, int>() {
             constexpr int Warps             = std::min((Tokens + 1) / 2, KeyBlock / 8);
             constexpr int QueryTiles        = (Tokens * Group + Warps * 16 - 1) / (Warps * 16);
@@ -173,10 +173,14 @@ void launch_causal_sliding_window_attention(const Tensor& q, const Tensor& query
                 reduce.template operator()<4>();
         });
     };
-    if (plan.key_block == 16)
-        launch.template operator()<16>();
-    else
-        launch.template operator()<32>();
+    const bool group16 = plan.geometry.query_heads == 32;
+    if (plan.key_block == 16) {
+        if (group16) launch.template operator()<16, 16>();
+        else launch.template operator()<16, 8>();
+    } else {
+        if (group16) launch.template operator()<32, 16>();
+        else launch.template operator()<32, 8>();
+    }
 }
 
 void launch_block_sliding_window_attention(const Tensor& q, const Tensor& query_k,

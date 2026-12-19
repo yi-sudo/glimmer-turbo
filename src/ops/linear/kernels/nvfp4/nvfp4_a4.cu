@@ -95,6 +95,21 @@ void launch_nvfp4_a4_quantize(const Tensor& x, const Weight& weight, Nvfp4A4Work
                                                             programmatic);
         return;
 #endif
+    // glimmer smoke: activation-quantizer registration for Glimmer K values.
+    case 6656:
+        launch_quantize_exact<Nvfp4ActivationGeometry<6656>>(x, weight, workspace, layout, stream,
+                                                             programmatic);
+        return;
+    case 19968:
+        launch_quantize_exact<Nvfp4ActivationGeometry<19968>>(x, weight, workspace, layout, stream,
+                                                              programmatic);
+        return;
+#if !NINFER_TARGET_SPARK
+    case 4096:
+        launch_quantize_exact<Nvfp4ActivationGeometry<4096>>(x, weight, workspace, layout, stream,
+                                                             programmatic);
+        return;
+#endif
     default:
         throw std::invalid_argument("nvfp4 A4 quantize: unsupported K");
     }

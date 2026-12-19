@@ -99,6 +99,17 @@ constexpr std::array kQ8H5120{
 #endif
 };
 
+// glimmer smoke: Q8 drafter K/V at H=6656, same routes as H=5120.
+constexpr std::array kQ8H6656{
+    grouped_route<6656, 8, 16>(16),
+    grouped_route<6656, 8, 24>(24),
+    grouped_route<6656, 8, 16>(32),
+    mma_route<6656, 8, 64, 32, 128, 2>(64),
+    mma_route<6656, 8, 64, 80, 128, 5>(80),
+    mma_route<6656, 8, 64, 96, 128, 6>(96),
+    mma_route<6656, 8, 128, 64, 128, 2>(256), mma_route<6656, 8, 64, 64, 64, 2>(INT32_MAX),
+};
+
 constexpr std::array kQ8H2048{
 #if NINFER_TARGET_SPARK
     grouped_route<2048, 2, 8>(24),
@@ -132,6 +143,7 @@ context_kv_materialize_schedule(const ContextKVMaterializeProfile& profile) {
         if (profile.weight_type == QType::Q8_G32_FP16) {
             if (profile.hidden_size == 5120 && profile.kv_heads == 8) return kQ8H5120;
             if (profile.hidden_size == 2048 && profile.kv_heads == 2) return kQ8H2048;
+            if (profile.hidden_size == 6656 && profile.kv_heads == 8) return kQ8H6656; // glimmer smoke
         }
         if (profile.weight_type == QType::BF16 && profile.hidden_size == 4096 &&
             profile.kv_heads == 4)

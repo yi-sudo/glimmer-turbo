@@ -67,7 +67,8 @@ CausalSlidingWindowAttentionPlan
 select_causal_sliding_window_attention_plan(AttentionHeadGeometry geometry, std::uint32_t window,
                                             ContextBucket bucket, std::int32_t batch,
                                             std::int32_t tokens) {
-    if (geometry.head_dim != 128 || geometry.query_heads != 16 || geometry.kv_heads != 2 ||
+    if (geometry.head_dim != 128 || (geometry.query_heads != 16 && geometry.query_heads != 32) || // glimmer smoke
+        geometry.kv_heads != 2 ||
         window != 2048)
         throw std::invalid_argument(
             "causal_sliding_window_attention: unsupported head/window profile");

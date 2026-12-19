@@ -16,6 +16,12 @@ const std::array kShapes{
     &kNvfp4N28672K5120, &kNvfp4N5120K14336,
 #endif
     &kNvfp4N5120K6144,  &kNvfp4N5120K17408,
+    &kNvfp4GlimmerN4096K6656,
+    &kNvfp4GlimmerN256K6656,
+    &kNvfp4GlimmerN6656K4096,
+    &kNvfp4GlimmerN19968K6656,
+    &kNvfp4GlimmerN6656K19968,
+    &kNvfp4GlimmerN202112K6656,
 };
 
 const Nvfp4LinearShape& resolve_shape(std::int32_t n, std::int32_t k, LinearPolicy policy) {

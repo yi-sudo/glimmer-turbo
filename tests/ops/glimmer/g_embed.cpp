@@ -1,0 +1,59 @@
+#include "ops/embedding/embedding.cpp"
+namespace {
+// Full-size Glimmer BF16 table [202048,6656] (2.7 GB): exercises >2^31-byte row offsets.
+int glimmer_dense(int rows, int dimension, int tokens) {
+    std::vector<std::uint16_t> table(static_cast<std::size_t>(rows) * dimension);
+    parallel_rows(rows, table.size(), [&](int first, int last) {
+        for (std::int32_t row = first; row < last; ++row)
+            for (std::int32_t d = 0; d < dimension; ++d)
+                table[static_cast<std::size_t>(row) * dimension + d] = std::uint16_t(
+                    ((std::uint32_t(row) * 1664525u + std::uint32_t(d) * 1013904223u) >> 8) & 0x7f7f);
+    });
+    std::vector<std::int32_t> ids(tokens);
+    for (int i = 0; i < tokens; ++i)
+        ids[i] = i % 5 == 0 ? rows - 1 : int((std::int64_t(i) * 99991 + 7) % rows);
+    std::vector<std::uint16_t> expected(static_cast<std::size_t>(dimension) * ids.size());
+    for (std::size_t t = 0; t < ids.size(); ++t)
+        std::copy_n(table.data() + static_cast<std::size_t>(ids[t]) * dimension, dimension,
+                    expected.data() + t * dimension);
+    DeviceBuffer device_table(cuda_environment().context.device(), table.size() * 2);
+    device_table.copy_from_host(table.data(), table.size() * 2);
+    GuardedDeviceBuffer device_ids(ids.size() * 4);
+    device_ids.copy_from_host(ids.data(), ids.size() * 4);
+    GuardedDeviceBuffer output(expected.size() * 2);
+    output.fill(0x7d);
+    Weight weight{};
+    weight.qtype = QType::BF16;
+    weight.layout = QuantLayout::Contiguous;
+    weight.device = device_table.device();
+    weight.payload = device_table.data();
+    weight.payload_bytes = table.size() * 2;
+    weight.qdata = device_table.data();
+    weight.ndim = 2;
+    weight.shape[0] = weight.padded_shape[0] = weight.n = rows;
+    weight.shape[1] = weight.padded_shape[1] = weight.k = dimension;
+    Tensor input(device_ids.span(), DType::I32, {tokens});
+    Tensor result(output.span(), DType::BF16, {dimension, tokens});
+    ops::embedding(input, weight, result, cuda_environment().context.execution_view());
+    cuda_synchronize();
+    int failures = verify_exact("glimmer embedding BF16",
+                                guarded_to_host<std::uint16_t>(output, expected.size()), expected);
+    return failures + output.verify_guards("glimmer embedding output");
+}
+} // namespace
+void add_glimmer_embedding(ninfer::test::OpSuite& suite) {
+    for (int t : {1, 16, 2048})
+        suite.add("glimmer/embedding/bf16/V202048/D6656/T" + std::to_string(t),
+                  [=] { return glimmer_dense(202048, 6656, t); });
+    // FP8-row: fixture vocab is the suite's 248320 rows; D=6656 is the Glimmer width.
+    for (int t : {1, 16, 2048})
+        suite.add("glimmer/embedding/fp8row/D6656/T" + std::to_string(t), [=] {
+            Fp8Table table{6656};
+            return run_quantized_case("glimmer fp8 embedding", table, repeated_ids(t), 6656);
+        });
+    for (int t : {1, 16, 2048})
+        suite.add("glimmer/embedding/q8g32/D6656/T" + std::to_string(t), [=] {
+            Q8Table table{6656};
+            return run_quantized_case("glimmer q8 embedding", table, repeated_ids(t), 6656);
+        });
+}

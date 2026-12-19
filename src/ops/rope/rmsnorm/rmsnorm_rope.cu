@@ -39,7 +39,7 @@ void dispatch(const Tensor& positions, const Tensor* q_norm_weight, const Tensor
         if constexpr (QueryHeads > 0) {
             if (tokens < 32) {
                 if constexpr (QueryHeads == 32)
-                    launch<32, 8, 8, 32, WideAngles>(positions, q_norm_weight, k_norm_weight, q, k,
+                    launch<32, KeyHeads, 8, 32, WideAngles>(positions, q_norm_weight, k_norm_weight, q, k,
                                                            tokens, epsilon, frequencies, stream);
                 else
                     launch<QueryHeads, KeyHeads, 4, 16, WideAngles>(positions, q_norm_weight,
@@ -161,12 +161,12 @@ void rmsnorm_rope(const Tensor& positions, const Tensor& q_norm_weight, const Te
     const auto stream        = execution.stream();
     const std::int32_t batch = q.ne[3];
     const std::int32_t width = q.ne[2];
-    if (width < 2 || width > 16) throw std::invalid_argument("rmsnorm_rope: pair W must be 2..16");
+    if (width < 1 || width > 16) throw std::invalid_argument("rmsnorm_rope: pair W must be 1..16"); // glimmer smoke: was 2..16
     if (batch < 1 || std::int64_t(width) * batch > std::numeric_limits<int>::max()) {
         throw std::invalid_argument("rmsnorm_rope: pair batch or flattened extent is invalid");
     }
     const int query_heads = q.ne[1], key_heads = k.ne[1];
-    if (!((query_heads == 32 && key_heads == 8) || (query_heads == 24 && key_heads == 8) ||
+    if (!((query_heads == 32 && (key_heads == 8 || key_heads == 2)) || (query_heads == 24 && key_heads == 8) ||
           (query_heads == 16 && (key_heads == 4 || key_heads == 2))))
         throw std::invalid_argument(
             "rmsnorm_rope: pair (Hq,Hkv) must be (32,8), (24,8), (16,4), or (16,2)");
@@ -178,7 +178,10 @@ void rmsnorm_rope(const Tensor& positions, const Tensor& q_norm_weight, const Te
                    execution.device());
     require_tensor(positions, DType::I32, {width, batch, 1, 1}, "positions", execution.device());
     require_pair_nonoverlap(positions, q_norm_weight, k_norm_weight, q, k);
-    if (key_heads == 2)
+    if (query_heads == 32 && key_heads == 2) // glimmer smoke: (32,2) registration
+        dispatch<32, 2>(positions, &q_norm_weight, k_norm_weight, &q, k, width * batch, epsilon,
+                        theta, stream);
+    else if (key_heads == 2)
         dispatch<16, 2>(positions, &q_norm_weight, k_norm_weight, &q, k, width * batch, epsilon,
                         theta, stream);
     else if (query_heads == 16)

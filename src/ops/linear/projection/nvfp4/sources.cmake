@@ -4,6 +4,12 @@ target_sources(ninfer_ops PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/shapes/n16384_k5120.cu"
   "${CMAKE_CURRENT_LIST_DIR}/shapes/n34816_k5120.cu"
   "${CMAKE_CURRENT_LIST_DIR}/shapes/n5120_k17408.cu"
+  "${CMAKE_CURRENT_LIST_DIR}/glimmer/n4096_k6656.cu"
+  "${CMAKE_CURRENT_LIST_DIR}/glimmer/n256_k6656.cu"
+  "${CMAKE_CURRENT_LIST_DIR}/glimmer/n6656_k4096.cu"
+  "${CMAKE_CURRENT_LIST_DIR}/glimmer/n19968_k6656.cu"
+  "${CMAKE_CURRENT_LIST_DIR}/glimmer/n6656_k19968.cu"
+  "${CMAKE_CURRENT_LIST_DIR}/glimmer/n202112_k6656.cu"
 )
 
 target_sources(ninfer_ops_non_rdc PRIVATE

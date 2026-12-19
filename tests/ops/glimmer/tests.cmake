@@ -1,0 +1,22 @@
+# Glimmer 1.5 op-reuse smoke probes (not a product test set).
+set(_g "${CMAKE_CURRENT_LIST_DIR}")
+set(_l "${CMAKE_CURRENT_LIST_DIR}/../linear")
+function(glimmer_linear target)
+  add_executable(${target} ${ARGN})
+  ninfer_test_includes(${target})
+  ninfer_op_oracle_options(${target})
+  target_link_libraries(${target} PRIVATE ninfer_linear_test_support)
+endfunction()
+glimmer_linear(glimmer_linear_projection ${_g}/glimmer_linear_projection.cpp
+  ${_l}/projection/runner.cpp ${_l}/projection/output_scan.cu)
+glimmer_linear(glimmer_linear_swiglu ${_g}/glimmer_linear_swiglu.cpp ${_l}/swiglu/runner.cpp)
+glimmer_linear(glimmer_linear_split ${_g}/glimmer_linear_split.cpp ${_l}/split/runner.cpp)
+glimmer_linear(glimmer_linear_add ${_g}/glimmer_linear_add.cpp ${_l}/add/runner.cpp)
+add_executable(glimmer_ops ${_g}/glimmer_ops_main.cpp ${_g}/g_norm.cpp ${_g}/g_fused.cpp
+  ${_g}/g_resadd.cpp ${_g}/g_sigmoid.cpp ${_g}/g_softcap.cpp ${_g}/g_rope.cpp ${_g}/g_sampling.cpp
+  ${_g}/g_embed.cpp ${_g}/g_api.cpp ${_g}/g_swa.cpp ${_g}/g_selector.cpp ${_g}/g_silu.cpp)
+ninfer_test_includes(glimmer_ops)
+ninfer_op_oracle_options(glimmer_ops)
+target_link_libraries(glimmer_ops PRIVATE ninfer_ops ninfer_op_test_support)
+glimmer_linear(glimmer_linear_direct ${_g}/glimmer_linear_direct.cpp)
+ninfer_add_op_test(glimmer_ctxkv SOURCES ${_g}/glimmer_ctxkv.cpp ${_g}/../kv_cache/context_kv_materialize_bf16.cpp LIBRARIES ninfer_ops)
