@@ -33,6 +33,9 @@ struct Profile {
     std::uint32_t seed;
     ops::LinearPolicy policy;
     float clamp_limit = 0.0f;
+    // Multiplies the A4 relative-L2/gross limits (default 1). Used for shapes whose dense token
+    // accumulates two A4 projections plus the SiLU product (the 0.16 limit was calibrated at K=5120).
+    double a4_limit_scale = 1.0;
 };
 
 void add_profile(Suite& suite, const Profile& profile, std::span<const std::int32_t> token_cases,
