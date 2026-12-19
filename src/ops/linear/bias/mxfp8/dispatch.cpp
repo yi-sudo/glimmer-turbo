@@ -3,6 +3,7 @@
 #include "core/platform.h"
 #include "ops/common/host/operands.h"
 #include "ops/linear/common/operands.h"
+#include "ops/linear/glimmer_vision/glimmer_vision_shapes.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -16,6 +17,10 @@ std::span<const Mxfp8BiasRoute> select_routes(int rows, int k, LinearPolicy poli
 #if NINFER_TARGET_SPARK
     const auto& shape = kMxfp8BiasN1024K1024;
     if (rows == shape.rows && k == shape.k) return allows_a8(policy) ? shape.a8 : shape.a16;
+#endif
+#if NINFER_TARGET_RTX5090
+    if (const auto* shape = glimmer_vision_mxfp8_bias_shape(rows, k))
+        return allows_a8(policy) ? shape->a8 : shape->a16;
 #endif
     throw std::invalid_argument("MXFP8 linear_bias: unsupported weight geometry");
 }

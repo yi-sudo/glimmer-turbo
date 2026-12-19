@@ -2,6 +2,7 @@
 
 #include "core/platform.h"
 #include "ops/common/host/operands.h"
+#include "ops/linear/glimmer_vision/glimmer_vision_shapes.h"
 
 #include <stdexcept>
 
@@ -12,6 +13,9 @@ Nvfp4MulBiasRoute select_nvfp4_mul_bias_route(int rows, int k, int tokens, Linea
         throw std::invalid_argument("NVFP4_MUL linear_bias: invalid tokens or policy");
 #if NINFER_TARGET_SPARK
     if (rows == 1024 && k == 4096) return select_nvfp4_mul_bias_n1024_k4096(tokens);
+#endif
+#if NINFER_TARGET_RTX5090
+    if (const auto route = glimmer_vision_nvfp4_mul_bias_route(rows, k, tokens)) return *route;
 #endif
     throw std::invalid_argument("NVFP4_MUL linear_bias: unsupported weight geometry");
 }

@@ -1,3 +1,4 @@
+#include "ops/softmax_attention/dense/glimmer_vision_d96.h"
 #include "ops/softmax_attention/dense/packed/launch.h"
 #include "ops/softmax_attention/dense/packed/plan.h"
 #include "ops/softmax_attention/kernels/noncausal/kernel.cuh"
@@ -27,6 +28,7 @@ void launch_descriptors(const Tensor& q, const Tensor& k, const Tensor& v, const
 void launch_packed_attention(const Tensor& q, const Tensor& k, const Tensor& v,
                              const Tensor& cu_seqlens, Tensor* tiles, Tensor& out,
                              cudaStream_t stream) {
+    if (q.ne[0] == 96) return launch_packed_attention_d96(q, k, v, cu_seqlens, tiles, out, stream);
     if (q.ne[0] == 72) return launch_descriptors<64, 72>(q, k, v, cu_seqlens, tiles, out, stream);
     if (!tiles) return launch_packed_attention_uniform(q, k, v, q.ne[2], out, stream);
     switch (packed_query_rows(64, q.ne[2], cu_seqlens.ne[0] - 1)) {
