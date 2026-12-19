@@ -567,7 +567,7 @@ std::shared_ptr<const runtime::RecoveryDescription>
 Session::recovery_target(const RequestBasePlan& base, std::uint32_t f, runtime::PlacementId target,
                          runtime::CaptureStorage storage) const {
     if (target.value || !base.impl_ || !f || f > base.summary().prompt_tokens)
-        throw std::invalid_argument("invalid Qwen recovery target");
+        throw std::invalid_argument("invalid Glimmer recovery target");
     runtime::RecoveryDescription value;
     value.frontier = f;
     value.prefix   = base.impl_->query.endpoint(f);

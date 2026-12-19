@@ -29,7 +29,8 @@ inline void project_swiglu(const Tensor& input, const LinearParameters& p, Tenso
 
 // Text output head: logits = softcap * tanh(output_multiplier * (hidden . W) / softcap).
 // GLIMMER-TODO(M1b): fuse (or follow the projection with) the output_multiplier scale and the
-// final_logit_softcapping tanh. Until then the projection is not usable for sampling, so refuse.
+// final_logit_softcapping tanh, and apply output_head_multiplier when the head is stored
+// unscaled. Until then the projection is not usable for sampling, so refuse.
 inline void project_output_head(const Tensor& input, const TextParameters& text,
                                 const TextConfig& config, Tensor& output, MemoryArena& workspace,
                                 CudaExecutionView execution) {
