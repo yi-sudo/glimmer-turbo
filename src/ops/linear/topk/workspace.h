@@ -19,6 +19,10 @@ inline constexpr std::int32_t kLinearTopKFullRows        = 248320;
 inline constexpr std::int32_t kLinearTopKFullValidRows   = 248077;
 inline constexpr std::int32_t kLinearTopKMappedRows      = 131072;
 inline constexpr std::int32_t kLinearTopKHidden          = 5120;
+// Glimmer 1.5 / DFlash-2 shared head: 202048-token vocabulary padded to 202112 NVFP4 rows.
+inline constexpr std::int32_t kLinearTopKGlimmerRows      = 202112;
+inline constexpr std::int32_t kLinearTopKGlimmerValidRows = 202048;
+inline constexpr std::int32_t kLinearTopKGlimmerHidden    = 6656;
 
 inline int linear_topk_chunk_columns(int remaining, int large_threshold) {
     return std::min(remaining, remaining <= large_threshold ? 128 : kLinearTopKMaxChunkColumns);
@@ -47,8 +51,11 @@ inline Weight linear_topk_rows(const Weight& source, int first, int count) {
     Weight out                    = source;
     const std::size_t code_bytes  = source.qtype == QType::BF16          ? source.k * 2ULL
                                     : source.qtype == QType::Q4_G64_FP16 ? source.k / 2ULL
+                                    : source.qtype == QType::NVFP4       ? source.k / 2ULL
                                                                          : source.k;
+    // NVFP4 scales are tiled per 128 rows; a window must start on a 128-row boundary.
     const std::size_t scale_bytes = source.qtype == QType::BF16                  ? 0
+                                    : source.qtype == QType::NVFP4               ? source.k / 16ULL
                                     : source.qtype == QType::MXFP8               ? source.k / 32ULL
                                     : source.qtype == QType::FP8_E4M3FN_ROW_BF16 ? 2
                                     : source.qtype == QType::Q8_G32_FP16         ? source.k / 16ULL

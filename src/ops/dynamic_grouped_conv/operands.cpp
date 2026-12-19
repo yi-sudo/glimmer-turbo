@@ -106,13 +106,15 @@ void validate_interval(int min_width, int max_width, int min_batch, int max_batc
 
 void validate_add_geometry(int hidden, int input_rows) {
     if ((hidden == 2048 && (input_rows == 2048 || input_rows == 6144)) ||
-        (hidden == 5120 && (input_rows == 4096 || input_rows == 17408)))
+        (hidden == 5120 && (input_rows == 4096 || input_rows == 17408)) ||
+        // Glimmer 1.5 / DFlash-2 drafter: o_proj [6656,4096] and down_proj [6656,19968].
+        (hidden == 6656 && (input_rows == 4096 || input_rows == 19968)))
         return;
     throw std::invalid_argument("linear dynamic grouped conv add: unsupported (H, C) geometry");
 }
 
 PrepareGeometry prepare_geometry(int hidden) {
-    if (hidden != 2048 && hidden != 4096 && hidden != 5120)
+    if (hidden != 2048 && hidden != 4096 && hidden != 5120 && hidden != 6656)
         throw std::invalid_argument("dynamic grouped conv prepare: unsupported hidden size");
     return {hidden};
 }

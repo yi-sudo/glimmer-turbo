@@ -68,7 +68,7 @@ void linear_topk(const Tensor& hidden, const Weight& head, std::int32_t valid_ro
                  Tensor& scores, MemoryArena& workspace, CudaExecutionView execution) {
     const auto profile = detail::select_linear_topk_profile(head.qtype, head.n, head.k);
     if (profile == detail::LinearTopKProfile::Q4Mapped ||
-        valid_rows != detail::kLinearTopKFullValidRows)
+        valid_rows != detail::linear_topk_valid_rows(profile))
         throw std::invalid_argument("linear_topk: invalid full-head profile or valid_rows");
     execute(hidden, head, profile, nullptr, ids, scores, workspace, execution);
 }

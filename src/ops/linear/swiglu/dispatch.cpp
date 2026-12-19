@@ -34,6 +34,7 @@ void validate_swiglu_geometry(QType type, int rows, int k, bool clamped) {
 #if NINFER_TARGET_RTX5090
     if (type == QType::BF16 && rows == 18432 && k == 2304) return;
     if (type == QType::NVFP4 && rows == 28672 && k == 5120) return;
+    if (type == QType::NVFP4 && rows == 39936 && k == 6656) return; // Glimmer gate_up
 #endif
 #if NINFER_TARGET_SPARK
     if (type == QType::BF16 && rows == 20480 && k == 4096) return;

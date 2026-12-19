@@ -87,6 +87,7 @@ constexpr std::array kShapes{
     ShapeEntry{256, 2048, select_bf16_n256_k2048},
     ShapeEntry{10240, 2048, select_bf16_n10240_k2048},
     ShapeEntry{256, 5120, select_bf16_n256_k5120},
+    ShapeEntry{256, 6656, select_bf16_n256_k6656},
 };
 } // namespace
 

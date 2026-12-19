@@ -22,6 +22,12 @@ void launch_nvfp4_swiglu_n28672_k5120(const Tensor& x, const Weight& w, Tensor& 
                                       cudaStream_t stream);
 #endif
 
+// Glimmer 1.5 gate_up [39936, 6656] -> 19968 (also the DFlash-2 drafter MLP).
+std::size_t nvfp4_swiglu_n39936_k6656_capacity(LinearPolicy policy, int min_tokens, int max_tokens);
+void launch_nvfp4_swiglu_n39936_k6656(const Tensor& x, const Weight& w, Tensor& y,
+                                      LinearPolicy policy, MemoryArena& workspace,
+                                      cudaStream_t stream);
+
 [[nodiscard]] std::size_t nvfp4_linear_swiglu_workspace_capacity_bytes(LinearPolicy policy,
                                                                        std::int32_t min_tokens,
                                                                        std::int32_t max_tokens);

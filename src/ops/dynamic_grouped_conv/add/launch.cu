@@ -49,6 +49,7 @@ constexpr auto k2048  = make_launchers<2048>(std::make_index_sequence<11>{});
 constexpr auto k4096  = make_launchers<4096>(std::make_index_sequence<11>{});
 constexpr auto k6144  = make_launchers<6144>(std::make_index_sequence<11>{});
 constexpr auto k17408 = make_launchers<17408>(std::make_index_sequence<11>{});
+constexpr auto k19968 = make_launchers<19968>(std::make_index_sequence<11>{}); // Glimmer drafter down_proj
 
 Q8Launch select_tiled_projection(int input_rows, int tile_index) {
     switch (input_rows) {
@@ -60,6 +61,8 @@ Q8Launch select_tiled_projection(int input_rows, int tile_index) {
         return k6144[tile_index];
     case 17408:
         return k17408[tile_index];
+    case 19968:
+        return k19968[tile_index];
     }
     throw std::logic_error("linear dynamic grouped conv add: missing tiled projection");
 }
@@ -104,8 +107,10 @@ void launch(Plan plan, const Tensor& x, const Weight& weight, const Tensor& base
         launch_q8_a16_mma_r64x32_t64_k128_a1(flat, weight, result, stream);
     if (hidden == 2048)
         launch_finish<2048>(projected, base, delta, residual, x.ne[1], tokens, stream);
-    else
+    else if (hidden == 5120)
         launch_finish<5120>(projected, base, delta, residual, x.ne[1], tokens, stream);
+    else
+        launch_finish<6656>(projected, base, delta, residual, x.ne[1], tokens, stream);
 }
 #if NINFER_TARGET_SPARK
 void launch_h2048_finish(const Tensor& projected, const Tensor& base, const Tensor& delta,

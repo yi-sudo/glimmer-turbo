@@ -195,6 +195,22 @@ void add_rmsnorm_pack_tail_cases(ninfer::test::OpSuite& suite) {
               [] { return run_case(2, 1, 1802U, false, 4096, 1.e-5F, 1.e-4F); });
     suite.add("rmsnorm_pack_tail/epsilon",
               [] { return run_case(3, 2, 1803U, false, 5120, 3.e-4F, .01F); });
+    // Glimmer 1.5 / DFlash-2 drafter (H=6656): <=32 flattened columns run 128 threads, larger 256.
+    for (int width : {2, 8, 16}) {
+        for (int batch : {1, 4, 8, 32, 64}) {
+            suite.add(
+                "rmsnorm_pack_tail/h6656/w" + std::to_string(width) + "/b" + std::to_string(batch),
+                [=] { return run_case(width, batch, 2100U + width * 64 + batch, false, 6656, 1.e-6F); },
+                {{"execution", "eager"}});
+        }
+    }
+    suite.add("rmsnorm_pack_tail/h6656/graph/w8/b4/g3",
+              [] { return run_case(8, 4, 2101U, true, 6656, 1.e-6F, 2.F, 3); },
+              {{"execution", "graph"}});
+    suite.add("rmsnorm_pack_tail/h6656/graph/w16/b8",
+              [] { return run_case(16, 8, 2102U, true, 6656, 1.e-6F); }, {{"execution", "graph"}});
+    suite.add("rmsnorm_pack_tail/h6656/epsilon",
+              [] { return run_case(2, 1, 2103U, false, 6656, 1.e-6F, 1.e-4F); });
     for (int width : {2, 8, 16}) {
         for (int batch : {1, 4, 8, 32, 64}) {
             suite.add(

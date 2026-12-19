@@ -14,6 +14,9 @@ target_sources(ninfer_ops PRIVATE
 )
 
 target_sources(ninfer_ops PRIVATE
+  "${CMAKE_CURRENT_LIST_DIR}/nvfp4/shapes/n202112_k6656/mma.cu")
+
+target_sources(ninfer_ops PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/fp8/shapes/n248320_k2048/mma.cu"
   "${CMAKE_CURRENT_LIST_DIR}/fp8/shapes/n248320_k2048/sliced.cu"
   "${CMAKE_CURRENT_LIST_DIR}/q4/shapes/n248320_k2048/mma.cu"

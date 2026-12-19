@@ -74,11 +74,12 @@ void require_no_weight_overlap(const Weight& head, const Tensor& hidden,
                                const Tensor& candidate_ids, const Tensor& candidate_scores,
                                const Tensor* id_map, const detail::LinearTopKWorkspace& scratch,
                                const Tensor& accumulated) {
-    const std::size_t code_bytes = head.qtype == QType::Q4_G64_FP16
+    const std::size_t code_bytes = head.qtype == QType::Q4_G64_FP16 || head.qtype == QType::NVFP4
                                        ? static_cast<std::size_t>(head.n) * head.k / 2
                                        : static_cast<std::size_t>(head.n) * head.k;
     const std::size_t scale_bytes =
-        head.qtype == QType::Q8_G32_FP16
+        head.qtype == QType::NVFP4 ? static_cast<std::size_t>(head.n) * (head.k / 16)
+        : head.qtype == QType::Q8_G32_FP16
             ? static_cast<std::size_t>(head.n) * (head.k / 32) * sizeof(std::uint16_t)
         : head.qtype == QType::Q4_G64_FP16
             ? static_cast<std::size_t>(head.n) * (head.k / 64) * sizeof(std::uint16_t)
@@ -132,6 +133,9 @@ void validate_topk_head(const Weight& head, LinearTopKProfile profile, const Ten
     case LinearTopKProfile::Fp8Full:
     case LinearTopKProfile::Fp8Full2048:
         (void)common::validate_fp8_weight(head, "linear_topk");
+        break;
+    case LinearTopKProfile::Nvfp4Glimmer:
+        (void)common::validate_nvfp4_weight(head, "linear_topk");
         break;
     case LinearTopKProfile::Q4Mapped:
     case LinearTopKProfile::Q4Full2048:

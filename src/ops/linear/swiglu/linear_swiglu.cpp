@@ -65,6 +65,8 @@ std::size_t linear_swiglu_workspace_capacity_bytes(QType qtype, std::int32_t gat
 #if NINFER_TARGET_RTX5090
         if (gate_up_rows == 28672 && input_rows == 5120)
             return detail::nvfp4_swiglu_n28672_k5120_capacity(policy, min_tokens, max_tokens);
+        if (gate_up_rows == 39936 && input_rows == 6656)
+            return detail::nvfp4_swiglu_n39936_k6656_capacity(policy, min_tokens, max_tokens);
 #endif
 #if NINFER_TARGET_SPARK
         if (gate_up_rows == 12288 && input_rows == 4096)
@@ -155,6 +157,10 @@ static void execute_swiglu(const Tensor& x, const Weight& gate_up_weight, Tensor
 #if NINFER_TARGET_RTX5090
         if (w.n == 28672 && w.k == 5120) {
             detail::launch_nvfp4_swiglu_n28672_k5120(x, w, out, policy, ws, execution.stream());
+            return;
+        }
+        if (w.n == 39936 && w.k == 6656) {
+            detail::launch_nvfp4_swiglu_n39936_k6656(x, w, out, policy, ws, execution.stream());
             return;
         }
 #endif

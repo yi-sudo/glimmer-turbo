@@ -6,7 +6,7 @@
 
 namespace ninfer::ops::detail {
 
-enum class LinearTopKProfile { Q8Full, Fp8Full, Q4Mapped, Fp8Full2048, Q4Full2048 };
+enum class LinearTopKProfile { Q8Full, Fp8Full, Q4Mapped, Fp8Full2048, Q4Full2048, Nvfp4Glimmer };
 using LinearTopKProducer = void (*)(const Tensor&, const Weight&, const Tensor*,
                                     const LinearTopKWorkspace&, cudaStream_t);
 
@@ -18,6 +18,8 @@ struct LinearTopKPlan {
 
 LinearTopKProfile select_linear_topk_profile(QType type, int rows, int k);
 int linear_topk_large_threshold(LinearTopKProfile);
+// Number of leading head rows that may produce candidates (the rest is padding).
+std::int32_t linear_topk_valid_rows(LinearTopKProfile);
 LinearTopKPlan select_linear_topk(LinearTopKProfile profile, int columns);
 std::size_t linear_topk_capacity(LinearTopKProfile profile, int head_rows, int first, int last);
 void validate_topk_io(const Tensor& hidden, int input_rows, const Tensor& ids,
@@ -52,4 +54,5 @@ LinearTopKPlan select_topk_q4_n248320_k2048_sliced(int columns);
 LinearTopKPlan select_topk_q4_n248320_k2048_mma(int columns);
 LinearTopKPlan select_topk_q4_n248320_k2048_large();
 LinearTopKPlan select_topk_q4_n248320_k2048_tma(int columns);
+LinearTopKPlan select_topk_nvfp4_n202112_k6656(int columns);
 } // namespace ninfer::ops::detail

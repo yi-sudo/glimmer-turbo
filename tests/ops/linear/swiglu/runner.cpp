@@ -194,14 +194,20 @@ std::vector<double> read_bf16_output(const test::GuardedDeviceBuffer& output,
 }
 
 int compare_output(std::string_view label, const std::vector<double>& actual,
-                   const double* reference, ops::LinearPolicy policy, bool clamped = false) {
+                   const double* reference, ops::LinearPolicy policy, bool clamped = false,
+                   double a4_limit_scale = 1.0) {
     if (actual.empty() || reference == nullptr) {
         std::cerr << label << ": invalid numerical comparison\n";
         return 1;
     }
 
+    ReductionCriterion criterion = tolerance_for(policy, clamped);
+    if (policy == ops::LinearPolicy::AllowA4) {
+        criterion.relative_l2 *= a4_limit_scale;
+        criterion.gross_relative_to_max_reference *= a4_limit_scale;
+    }
     return verify_reduction(label, actual, std::span<const double>(reference, actual.size()),
-                            tolerance_for(policy, clamped));
+                            criterion);
 }
 
 int verify_unchanged(std::string_view label, const test::GuardedDeviceBuffer& device,
@@ -425,7 +431,7 @@ static int run_profile(std::string_view label, const Profile& profile,
                 failures += scratch.verify_guards(label_case + " workspace");
                 const auto actual = read_bf16_output(output, elements);
                 failures += compare_output(label_case, actual, expected.data(), profile.policy,
-                                                    profile.clamp_limit > 0);
+                                                    profile.clamp_limit > 0, profile.a4_limit_scale);
                 const std::vector<std::byte> prefix_bytes(prefix, std::byte{0x5a});
                 failures += linear_common::verify_preserved(scratch.data(), prefix_bytes,
                                                             label_case + " arena prefix");

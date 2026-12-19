@@ -453,11 +453,14 @@ struct Fp8Row {
 
 class Fp8Table {
 public:
-    explicit Fp8Table(int width = kFp8D)
-        : width_(width), code_plane_bytes_(static_cast<std::size_t>(kVocab) * width),
+    // `vocab` and `fixture_rows` let other vocabularies (Glimmer: 202048 rows) reuse the table;
+    // an empty `fixture_rows` selects the Qwen DFlash-2 fixture ids.
+    explicit Fp8Table(int width = kFp8D, int vocab = kVocab,
+                      const std::vector<std::int32_t>& fixture_rows = {})
+        : vocab_(vocab), width_(width), code_plane_bytes_(static_cast<std::size_t>(vocab) * width),
           scale_offset_(align_up(code_plane_bytes_, 256)),
-          payload_(scale_offset_ + static_cast<std::size_t>(kVocab) * 2) {
-        for (const std::int32_t row : dflash2_fixture_ids()) {
+          payload_(scale_offset_ + static_cast<std::size_t>(vocab) * 2) {
+        for (const std::int32_t row : fixture_rows.empty() ? dflash2_fixture_ids() : fixture_rows) {
             if (find(row) == nullptr) add_row(row);
         }
     }
@@ -478,15 +481,15 @@ public:
         result.group_size       = width_;
         result.group            = width_;
         result.ndim             = 2;
-        result.shape[0]         = kVocab;
+        result.shape[0]         = vocab_;
         result.shape[1]         = width_;
-        result.padded_shape[0]  = kVocab;
+        result.padded_shape[0]  = vocab_;
         result.padded_shape[1]  = width_;
-        result.n                = kVocab;
+        result.n                = vocab_;
         result.k                = width_;
-        result.scale_ne[0]      = kVocab;
+        result.scale_ne[0]      = vocab_;
         result.scale_nb[0]      = 2;
-        result.scale_nb[1]      = static_cast<std::int64_t>(kVocab) * 2;
+        result.scale_nb[1]      = static_cast<std::int64_t>(vocab_) * 2;
         result.scale_nb[2]      = result.scale_nb[1];
         result.scale_nb[3]      = result.scale_nb[1];
         return result;
@@ -555,6 +558,7 @@ private:
         rows_.push_back(std::move(row));
     }
 
+    int vocab_;
     int width_;
     std::size_t code_plane_bytes_;
     std::size_t scale_offset_;
