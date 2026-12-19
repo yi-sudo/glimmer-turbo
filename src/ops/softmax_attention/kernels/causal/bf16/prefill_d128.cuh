@@ -5,12 +5,11 @@
 // One CTA covers Br = Warps * WarpRows query rows of one query head. Each warp owns WarpRows rows
 // (two m16 tiles at WarpRows = 32), so every K/V fragment read from shared memory feeds two MMAs,
 // and each K/V tile staged from L2 serves Br rows. K/V tiles stream through a Stages-deep cp.async
-// ring. A launch may split the key range of every query tile into `splits` contiguous slices of
-// whole key tiles (derived on the device from the live row length, so graph replays stay exact);
-// split CTAs publish FP32 partials (numerator, log2 maximum, sum) and a second pass merges the
-// slices of each row in ascending order. Per row, keys are visited in ascending tiles of Bc with the
-// same online-softmax arithmetic as the tiled kernel; results are deterministic and independent of
-// the launch order.
+// ring. Query tiles are aligned to absolute positions (multiples of Br), and the key range of a
+// tile is cut into slices that depend only on that absolute tile, so every row is computed with the
+// same arithmetic whatever chunk it arrives in. Split launches publish FP32 partials (numerator, log2
+// maximum, sum) and a second pass merges the slices of each row in ascending order. Per row, keys
+// are visited in ascending tiles of Bc; results are deterministic and independent of launch order.
 
 #include "ops/kv_cache/kernels/layout.cuh"
 #include "ops/softmax_attention/kernels/causal/bf16/schedule.cuh"
@@ -26,10 +25,14 @@ template <class Geometry, class Schedule>
 inline constexpr int bf16_kv_prefill_shared_bytes =
     (Schedule::kQueryRows + 2 * Schedule::kStages * Schedule::kKeyRows) * Geometry::kHeadDim * 2;
 
-// Key tiles [begin, end) of split `split` among `splits` for a query tile reaching `tiles` tiles.
-__host__ __device__ __forceinline__ int bf16_kv_prefill_split_begin(int tiles, int split,
-                                                                     int splits) {
-    return static_cast<int>(static_cast<long long>(tiles) * split / splits);
+// Slices of the absolute query tile that ends at key `tile_keys` (exclusive).
+__device__ __forceinline__ int bf16_kv_prefill_slices(int tile_keys, int splits) {
+    return tile_keys >= kBf16KvPrefillSplitMinKeys ? splits : 1;
+}
+
+// First key tile of slice `split` among `slices` for a query tile reaching `tiles` key tiles.
+__device__ __forceinline__ int bf16_kv_prefill_split_begin(int tiles, int split, int slices) {
+    return static_cast<int>(static_cast<long long>(tiles) * split / slices);
 }
 
 // Stage one [Bc, D] K or V tile of one KV head; keys past max_query_abs are zeroed so the unwritten
@@ -54,7 +57,7 @@ __device__ __forceinline__ void bf16_kv_prefill_stage(Element* dst, const Elemen
     }
 }
 
-// grid = (query heads, query tiles, splits).
+// grid = (query heads, ceil(width / Br) + 1 absolute query tiles, splits).
 template <typename Geometry, class Schedule, typename Metadata, bool Split>
 __launch_bounds__(Schedule::kThreads, 1) __global__
     void bf16_kv_prefill_mma_kernel(const __nv_bfloat16* __restrict__ q,
@@ -89,9 +92,13 @@ __launch_bounds__(Schedule::kThreads, 1) __global__
     const int tid     = static_cast<int>(threadIdx.x);
     const int warp    = tid >> 5;
     const int lane    = tid & 31;
-    const int q0      = q_block * Br;
     const int kv_head = q_head / Geometry::GroupSize;
     const int tokens  = metadata.valid_tokens(width);
+    const int base_pos = tokens > 0 ? positions[0] : 0;
+    // Shared-memory row 0 holds absolute position tile_abs, i.e. chunk row q0 (q0 <= 0 for the
+    // first tile of a chunk that does not start on a tile boundary).
+    const int tile_abs = (base_pos / Br + q_block) * Br;
+    const int q0       = tile_abs - base_pos;
 
     if (q0 >= width) return;
     if (q0 >= tokens) {
@@ -99,15 +106,17 @@ __launch_bounds__(Schedule::kThreads, 1) __global__
         if (!Split) causal_zero_rows<Geometry>(out, q_head, q0, min(q0 + Br, width), tid, Threads);
         return;
     }
-    const int base_pos              = positions[0];
     const std::int64_t* block_table = metadata.block_table();
-    const int tile_rows             = min(Br, tokens - q0);
-    const int max_query_abs         = base_pos + q0 + tile_rows - 1;
+    const int row_lo                = max(q0, 0);
+    const int max_query_abs         = base_pos + min(q0 + Br, tokens) - 1;
     int kb_begin = 0, kb_end = max_query_abs / Bc + 1;
     if constexpr (Split) {
-        const int tiles = kb_end;
-        kb_begin        = bf16_kv_prefill_split_begin(tiles, split, gridDim.z);
-        kb_end          = bf16_kv_prefill_split_begin(tiles, split + 1, gridDim.z);
+        // Slice bounds depend on the absolute tile only; tiles past the last live row are skipped.
+        const int tile_keys = tile_abs + Br;
+        const int slices    = bf16_kv_prefill_slices(tile_keys, gridDim.z);
+        if (split >= slices) return;
+        kb_begin = bf16_kv_prefill_split_begin(tile_keys / Bc, split, slices);
+        kb_end   = min(kb_end, bf16_kv_prefill_split_begin(tile_keys / Bc, split + 1, slices));
         if (kb_begin >= kb_end) return; // The merge skips empty slices.
     }
 
@@ -137,14 +146,15 @@ __launch_bounds__(Schedule::kThreads, 1) __global__
     {
         constexpr int VecPerRow  = D / 8;
         constexpr int QRowStride = D * Geometry::QHeads;
-        const __nv_bfloat16* q_tile = q + causal_q_index<Geometry>(q_head, 0, q0);
+        static_assert(QRowStride > 0);
 #pragma unroll
         for (int chunk = tid; chunk < Br * VecPerRow; chunk += Threads) {
             const int row    = chunk / VecPerRow;
             const int d      = (chunk % VecPerRow) * 8;
             __nv_bfloat16* p = &q_s[row * D + common::swizzle_xor_64(row, d)];
-            if (q0 + row < tokens)
-                common::cp_async<16, Cache::cg>(p, &q_tile[row * QRowStride + d]);
+            if (q0 + row >= 0 && q0 + row < tokens)
+                common::cp_async<16, Cache::cg>(p,
+                                                q + causal_q_index<Geometry>(q_head, d, q0 + row));
             else
                 common::store_vec(p, make_int4(0, 0, 0, 0));
         }
@@ -176,8 +186,9 @@ __launch_bounds__(Schedule::kThreads, 1) __global__
     }
     std::int64_t next_record = kb_begin + ST - 1 < kb_end ? record_of(kb_begin + ST - 1) : 0;
 
-    // Tiles before full_end are visible to every row of the CTA.
-    const int full_end = q0 + Br <= tokens ? min(kb_end, (base_pos + q0 + 1) / Bc) : kb_begin;
+    // Tiles before full_end are visible to every live row of the CTA (rows outside the chunk hold
+    // zero queries and are never stored).
+    const int full_end = min(kb_end, (base_pos + row_lo + 1) / Bc);
 
     const auto step = [&]<bool FullTile>(int kb) {
         const int i = kb - kb_begin;
@@ -234,8 +245,8 @@ __launch_bounds__(Schedule::kThreads, 1) __global__
         for (int m = 0; m < MT; ++m) {
             const int qrow0 = q0 + warp_row0 + m * 16 + gid;
             const int qrow1 = qrow0 + 8;
-            const int qabs0 = qrow0 < tokens ? base_pos + qrow0 : -1;
-            const int qabs1 = qrow1 < tokens ? base_pos + qrow1 : -1;
+            const int qabs0 = qrow0 >= 0 && qrow0 < tokens ? base_pos + qrow0 : -1;
+            const int qabs1 = qrow1 >= 0 && qrow1 < tokens ? base_pos + qrow1 : -1;
             float bm0 = -CUDART_INF_F, bm1 = -CUDART_INF_F;
 #pragma unroll
             for (int nt = 0; nt < QKNt; ++nt) {
@@ -342,21 +353,22 @@ __launch_bounds__(Schedule::kThreads, 1) __global__
 #pragma unroll
         for (int n = 0; n < PVNt; ++n) {
             const int d0 = n * 8 + 2 * lid;
-            if (qrow0 < tokens)
+            if (qrow0 >= 0 && qrow0 < tokens)
                 bf16_kv_store_pair<Geometry, Split>(partial, out, q_head, qrow0, d0, width, split,
                                                     acc[m][n][0], acc[m][n][1],
                                                     state[m][0].scaled_maximum, state[m][0].sum);
-            if (qrow1 < tokens)
+            if (qrow1 >= 0 && qrow1 < tokens)
                 bf16_kv_store_pair<Geometry, Split>(partial, out, q_head, qrow1, d0, width, split,
                                                     acc[m][n][2], acc[m][n][3],
                                                     state[m][1].scaled_maximum, state[m][1].sum);
         }
     }
-    if (!Split) causal_zero_rows<Geometry>(out, q_head, tokens, min(q0 + Br, width), tid, Threads);
+    if (!Split)
+        causal_zero_rows<Geometry>(out, q_head, max(q0, tokens), min(q0 + Br, width), tid, Threads);
 }
 
 // One warp per (token, query head). The slices that the producer launch computed for the row's
-// query tile merge in ascending order; padded rows are zeroed.
+// absolute query tile merge in ascending order; padded rows are zeroed.
 template <typename Geometry, class Schedule, typename Metadata>
 __launch_bounds__(128) __global__
     void bf16_kv_prefill_merge_kernel(const float* __restrict__ partial_acc,
@@ -379,24 +391,28 @@ __launch_bounds__(128) __global__
         *reinterpret_cast<uint2*>(dst) = make_uint2(0u, 0u);
         return;
     }
-    // Same slice bounds as the producer CTA of this row's query tile.
-    const int q0          = token / Schedule::kQueryRows * Schedule::kQueryRows;
-    const int tile_rows   = min(Schedule::kQueryRows, tokens - q0);
-    const int tiles       = (positions[0] + q0 + tile_rows - 1) / Schedule::kKeyRows + 1;
-    float maximum         = -CUDART_INF_F;
-    for (int s = 0; s < splits; ++s) {
-        if (bf16_kv_prefill_split_begin(tiles, s, splits) >=
-            bf16_kv_prefill_split_begin(tiles, s + 1, splits))
-            continue;
+    // Same slice bounds as the producer CTA of this row's absolute query tile.
+    constexpr int Br     = Schedule::kQueryRows;
+    constexpr int Bc     = Schedule::kKeyRows;
+    const int base_pos   = positions[0];
+    const int tile_abs   = (base_pos + token) / Br * Br;
+    const int tiles      = (tile_abs + Br) / Bc;
+    const int slices     = bf16_kv_prefill_slices(tile_abs + Br, splits);
+    const int kb_end     = (base_pos + min(tile_abs + Br - base_pos, tokens) - 1) / Bc + 1;
+    const auto live      = [&](int s) {
+        return bf16_kv_prefill_split_begin(tiles, s, slices) <
+               min(kb_end, bf16_kv_prefill_split_begin(tiles, s + 1, slices));
+    };
+    float maximum = -CUDART_INF_F;
+    for (int s = 0; s < slices; ++s) {
+        if (!live(s)) continue;
         const auto stat = causal_stat_index<Geometry>(head, token, s, width);
         if (partial_l[stat] > 0.0f) maximum = fmaxf(maximum, partial_m[stat]);
     }
     float4 numerator = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
     float total      = 0.0f;
-    for (int s = 0; s < splits; ++s) {
-        if (bf16_kv_prefill_split_begin(tiles, s, splits) >=
-            bf16_kv_prefill_split_begin(tiles, s + 1, splits))
-            continue;
+    for (int s = 0; s < slices; ++s) {
+        if (!live(s)) continue;
         const auto stat = causal_stat_index<Geometry>(head, token, s, width);
         const float l   = partial_l[stat];
         if (!(l > 0.0f)) continue;

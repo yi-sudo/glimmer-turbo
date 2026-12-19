@@ -57,6 +57,9 @@ struct Bf16KvPrefillSchedule {
     static constexpr int kThreads   = Warps * 32;
 };
 
+// Query tiles whose rows reach at least this many keys use every slice of a split launch.
+inline constexpr int kBf16KvPrefillSplitMinKeys = 8192;
+
 template <int DChunk, int Threads = 256>
 struct Bf16KvMergeSchedule {
     static_assert(Threads == 128 || Threads == 256);

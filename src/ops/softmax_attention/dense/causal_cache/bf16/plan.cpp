@@ -8,37 +8,12 @@
 namespace ninfer::ops::detail {
 namespace {
 constexpr int kGroupedPrefillMaxWidth = 256;
-// Compact D128 profile: single-row widths from here take the Prefill256 route.
-constexpr int kCompactPrefillMinWidth = 512;
-// Bound on the FP32 partial bytes of one split prefill launch.
-constexpr std::int64_t kCompactPrefillPartialBytes = std::int64_t{64} << 20;
-
-// KV slices per query tile for the Prefill256 route. Every (head, query tile, slice) CTA owns one
-// SM (99 KB shared memory), so the slice count trades last-wave idle SMs against the FP32 partial
-// round trip, estimated at the visible length of the bucket (an upper bound under graph replay).
-int compact_prefill_splits(int width, int visible, int sms) {
-    using S                        = Bf16KvInstanceTraits<Bf16KvInstance::Prefill256>::Schedule;
-    const std::int64_t tiles       = (width + S::kQueryRows - 1) / S::kQueryRows;
-    const std::int64_t items       = tiles * 32;
-    const std::int64_t slice_bytes = std::int64_t(width) * 32 * kCausalCompactHeadDim * 4;
-    const int limit =
-        int(std::clamp<std::int64_t>(kCompactPrefillPartialBytes / slice_bytes, 1, 8));
-    // Microseconds: one CTA computes ~1.6 GFLOP/ms; partials cost a write and a read at ~1.5 TB/s.
-    const double item_us = double(S::kQueryRows) * (double(visible) + width / 2.0) *
-                           (4.0 * kCausalCompactHeadDim) / 1.6e6;
-    int best         = 1;
-    double best_cost = 0;
-    for (int splits = 1; splits <= limit; ++splits) {
-        const auto waves  = (items * splits + sms - 1) / sms;
-        const double cost = double(waves) * item_us / splits +
-                            (splits > 1 ? 2.0 * double(slice_bytes) * splits / 1.5e6 + 5.0 : 0.0);
-        if (splits == 1 || cost < best_cost * 0.98) {
-            best      = splits;
-            best_cost = cost;
-        }
-    }
-    return best;
-}
+// Compact D128 profile: single-row widths above the grouped range take the Prefill256 route.
+constexpr int kCompactPrefillMinWidth = kGroupedPrefillMaxWidth + 1;
+// KV slices per long query tile. A constant (not a function of width or context) keeps every row's
+// arithmetic independent of the prefill chunk size. Four slices fill the 188-SM part at chunk 1024
+// (512 CTAs, 2.7 waves) and 2048; measured within 1-2% of the best per-shape count.
+constexpr int kCompactPrefillSplits = 4;
 } // namespace
 
 Bf16KvCausalPlan select_bf16_kv_causal_plan(int heads, int width, int batch, ContextBucket bucket,
@@ -54,7 +29,7 @@ Bf16KvCausalPlan select_bf16_kv_causal_plan(int heads, int width, int batch, Con
     const int visible   = int(context_bucket_tokens(bucket));
     if (heads == 32 && width >= kCompactPrefillMinWidth && batch == 1) {
         Bf16KvPartition partition;
-        partition.capacity = compact_prefill_splits(width, visible, multiprocessor_count);
+        partition.capacity = visible >= kBf16KvPrefillSplitMinKeys ? kCompactPrefillSplits : 1;
         return {Bf16KvInstance::Prefill256, partition, heads, width, batch, bucket};
     }
     if (width > kGroupedPrefillMaxWidth) {

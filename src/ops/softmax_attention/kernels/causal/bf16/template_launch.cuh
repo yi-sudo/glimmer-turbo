@@ -136,8 +136,8 @@ void launch_bf16_kv_tiled_mma(const CausalAttentionOperands& p, Bf16KvReadView c
     }
 }
 
-// Compact-profile prefill (single row). splits > 1 slices every query tile's key range and merges
-// the FP32 partials in a second launch.
+// Compact-profile prefill (single row). splits > 1 slices the key range of every absolute query
+// tile that reaches kBf16KvPrefillSplitMinKeys keys and merges the FP32 partials in a second launch.
 template <class Geometry, class Schedule>
 void launch_bf16_kv_prefill(const CausalAttentionOperands& p, Bf16KvReadView cache, int splits,
                             CausalPartialView partials, cudaStream_t stream) {
@@ -145,7 +145,8 @@ void launch_bf16_kv_prefill(const CausalAttentionOperands& p, Bf16KvReadView cac
     if (p.batch != 1 || splits < 1 || splits > 65535 ||
         (splits > 1 && (!partials.acc || !partials.maximum || !partials.sum)))
         throw std::invalid_argument("BF16 prefill attention: invalid row count or partials");
-    const int tiles   = common::div_up(p.width, Schedule::kQueryRows);
+    // Absolute tiles: a chunk that does not start on a tile boundary touches one more tile.
+    const int tiles   = common::div_up(p.width, Schedule::kQueryRows) + 1;
     const auto launch = [&]<class Metadata>(Metadata metadata) {
         const auto run = [&]<bool Split>() {
             constexpr auto kernel =
