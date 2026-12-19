@@ -17,6 +17,21 @@ namespace ninfer::models::glimmer::execution {
 
 using LinearParameters = ops::SingleProjectionWeight;
 
+// GLIMMER-TODO(ops): the artifact stores the text matrices as nvfp4_mul (FP32 multipliers, as
+// ModelOpt), but the RTX NVFP4 linear routes exist only for the divisor form `nvfp4` (nvfp4_mul has
+// DGX Spark routes only). Both forms share codes, E4M3 block scales and the block_scale_k16_m128x4
+// layout, so the text model views an nvfp4_mul matrix as `nvfp4` with weight divisor 1/m and
+// activation divisor 1/g (cold, host-side view; no device copy). The kernels then use alpha =
+// 1/(1/m) and x*(1/g): one extra FP32 reciprocal rounding each (<= 1 ulp). Remove once nvfp4_mul
+// has RTX routes (or the converter emits `nvfp4`).
+[[nodiscard]] inline LinearParameters as_divisor_nvfp4(LinearParameters p) {
+    if (p.weight.qtype != QType::NVFP4_MUL) return p;
+    p.weight.qtype        = QType::NVFP4;
+    p.weight.weight_scale = 1.0F / p.weight.weight_scale;
+    p.weight.input_scale  = 1.0F / p.weight.input_scale;
+    return p;
+}
+
 [[nodiscard]] inline std::int32_t dimension(std::uint64_t value) {
     if (value > std::uint64_t(std::numeric_limits<std::int32_t>::max())) {
         throw std::overflow_error("model dimension exceeds the Tensor integer domain");

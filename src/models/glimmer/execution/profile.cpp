@@ -30,11 +30,11 @@ public:
     }
 
     BlockProfile block(const BlockWeights& w) const {
-        const auto& a = w.attention;
-        return BlockProfile{AttentionProfile{linear(a.query), linear(a.key), linear(a.gate),
-                                             linear(a.value), linear(a.output)},
-                            TextDenseProfile{linear(w.ffn.gate), linear(w.ffn.up),
-                                             linear(w.ffn.down)}};
+        const auto& a   = w.attention;
+        const auto text = [&](WeightId id) { return as_divisor_nvfp4(linear(id)); };
+        return BlockProfile{AttentionProfile{text(a.query), text(a.key), text(a.gate),
+                                             text(a.value), text(a.output)},
+                            TextDenseProfile{text(w.ffn.gate), text(w.ffn.up), text(w.ffn.down)}};
     }
 
     qwen::VisionProfile vision(const qwen::VisionWeights& weights) const {
@@ -79,7 +79,7 @@ std::shared_ptr<const ModelProfile> describe_model_impl(const ModelDefinition& p
     out->control_token_limit = plan.resources().text.control_tokens->size();
     const Describe describe(plan);
     const auto& w         = plan.weights();
-    out->text.output_head = describe.linear(w.text.output_head_use);
+    out->text.output_head = as_divisor_nvfp4(describe.linear(w.text.output_head_use));
     for (const auto& layer : w.text.layers) out->text.layers.push_back(describe.block(layer));
     if (w.vision) out->vision = describe.vision(*w.vision);
     if (w.draft) out->draft = describe.draft(*w.draft);

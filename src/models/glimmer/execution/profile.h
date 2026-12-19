@@ -16,6 +16,12 @@ class ModelDefinition;
 
 namespace execution {
 
+// Profile side of as_divisor_nvfp4 (parameters.h): text nvfp4_mul matrices run as `nvfp4`.
+[[nodiscard]] inline ops::LinearProfile as_divisor_nvfp4(ops::LinearProfile p) {
+    if (p.qtype == QType::NVFP4_MUL) p.qtype = QType::NVFP4;
+    return p;
+}
+
 struct DenseProfile {
     ops::LinearProfile gate_up, down;
 };

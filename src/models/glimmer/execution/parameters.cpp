@@ -56,11 +56,12 @@ public:
         out.post_attention_norm   = tensor(w.post_attention_norm);
         out.pre_feedforward_norm  = tensor(w.pre_feedforward_norm);
         out.post_feedforward_norm = tensor(w.post_feedforward_norm);
-        out.attention = AttentionParameters{linear(a.query),      linear(a.key),
-                                            linear(a.gate),       linear(a.value),
+        const auto text = [&](WeightId id) { return as_divisor_nvfp4(linear(id)); };
+        out.attention   = AttentionParameters{text(a.query),        text(a.key),
+                                            text(a.gate),         text(a.value),
                                             tensor(a.query_norm), tensor(a.key_norm),
-                                            linear(a.output)};
-        out.ffn       = TextDenseParameters{linear(w.ffn.gate), linear(w.ffn.up), linear(w.ffn.down)};
+                                            text(a.output)};
+        out.ffn         = TextDenseParameters{text(w.ffn.gate), text(w.ffn.up), text(w.ffn.down)};
         return out;
     }
 
@@ -133,7 +134,7 @@ Parameters::Parameters(const ModelShard& source, std::shared_ptr<const ModelProf
     const Prepare prepare(model, *this->profile);
     const auto& w        = model.definition().weights();
     text.token_embedding = native_weight(model.weight(w.text.token_embedding).view);
-    text.output_head     = prepare.linear(w.text.output_head_use);
+    text.output_head     = as_divisor_nvfp4(prepare.linear(w.text.output_head_use));
     text.embed_norm      = prepare.tensor(w.text.embed_norm);
     text.final_norm      = prepare.tensor(w.text.final_norm);
     text.layers.reserve(w.text.layers.size());
