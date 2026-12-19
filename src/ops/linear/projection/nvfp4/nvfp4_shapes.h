@@ -28,4 +28,6 @@ extern const Nvfp4LinearShape kNvfp4GlimmerN6656K4096;
 extern const Nvfp4LinearShape kNvfp4GlimmerN19968K6656;
 extern const Nvfp4LinearShape kNvfp4GlimmerN6656K19968;
 extern const Nvfp4LinearShape kNvfp4GlimmerN202112K6656;
+extern const Nvfp4LinearShape kNvfp4GlimmerN6656K33280;
+extern const Nvfp4LinearShape kNvfp4GlimmerN1024K6656;
 } // namespace ninfer::ops::detail
