@@ -77,11 +77,8 @@ ExecutionRow SessionImpl::execution_row(const SequenceState& state) const {
     row.rope_delta       = state.continuation.metadata.rope_delta;
     if (row.main_frontier) {
         const auto p       = row.main_frontier - 1;
-        const auto& prompt = *requests[state.lane].base->prompt;
         for (int axis = 0; axis < 3; ++axis)
-            row.tail_rope_position[axis] = p < prompt.token_ids.size()
-                                               ? prompt.position_axis(axis)[p]
-                                               : static_cast<std::int32_t>(p) + row.rope_delta;
+            row.tail_rope_position[axis] = static_cast<std::int32_t>(p) + row.rope_delta;
     }
     return row;
 }
@@ -93,14 +90,10 @@ InputWindow SessionImpl::input_window(const SequenceState& state, std::uint32_t 
     InputWindow out;
     state.ledger.copy(begin, end, out.tokens);
     out.rope_positions.resize(3ULL * (end - begin));
-    const auto& request = requests[state.lane];
-    const auto& prompt  = *request.base->prompt;
     for (int axis = 0; axis < 3; ++axis)
         for (auto p = begin; p < end; ++p)
             out.rope_positions[axis * (end - begin) + p - begin] =
-                p < prompt.token_ids.size()
-                    ? prompt.position_axis(axis)[p]
-                    : static_cast<std::int32_t>(p) + state.continuation.metadata.rope_delta;
+                static_cast<std::int32_t>(p) + state.continuation.metadata.rope_delta;
     out.prompt_begin = begin;
     return out;
 }

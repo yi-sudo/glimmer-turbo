@@ -66,9 +66,9 @@ Session::Session(PreparedSession&& prepared, runtime::Executor<ExecutionTypes>& 
 
 Session::~Session() noexcept = default;
 
-RequestBasePlan Session::plan_request(qwen::PreparedPrompt&& prompt,
+RequestBasePlan Session::plan_request(PreparedPrompt&& prompt,
                                       const runtime::ResolvedExecutionOptions& options) {
-    return impl_->plan_request(qwen::PreparedPromptAccess::take(std::move(prompt)), options);
+    return impl_->plan_request(PreparedPromptAccess::take(std::move(prompt)), options);
 }
 
 std::optional<SourceCandidate>
@@ -406,9 +406,9 @@ std::optional<runtime::ExecutionTicket> Session::start_control(std::span<const S
     return impl_->start_control(h, ids, stride);
 }
 
-std::optional<runtime::ExecutionTicket> Session::start_score(qwen::PreparedPrompt&& prompt,
+std::optional<runtime::ExecutionTicket> Session::start_score(PreparedPrompt&& prompt,
                                                              std::uint32_t first) {
-    return impl_->start_score(qwen::PreparedPromptAccess::take(std::move(prompt)), first);
+    return impl_->start_score(PreparedPromptAccess::take(std::move(prompt)), first);
 }
 
 std::optional<SessionEvent> Session::poll() { return impl_->poll(); }

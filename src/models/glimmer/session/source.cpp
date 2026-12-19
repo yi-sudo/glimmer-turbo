@@ -44,7 +44,7 @@ SessionImpl::inspect_source(const RequestBasePlan& base, std::optional<Checkpoin
     const auto& prompt         = *base.impl_->prompt;
     const auto target_frontier = resume ? resume->frontier() : base.summary().prompt_tokens;
     candidate.remaining_work   = models::vision::recovery_work(
-        prompt.vision_items, [](const auto& item) -> const auto& { return item; },
+        prompt.identity.media, [](const auto& media) -> const auto& { return media.item; },
         candidate.reused_tokens, target_frontier, prefill_chunk, plan.vision_max_features);
     if (!handle) { return candidate; }
     const auto& record       = checkpoint(*handle);

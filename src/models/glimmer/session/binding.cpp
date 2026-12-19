@@ -337,7 +337,7 @@ void SessionImpl::install_binding(BindOperation& tx) {
     } else {
         state.continuation.metadata =
             tx.source ? checkpoint(*tx.source).continuation().metadata : ContinuationMetadata{};
-        state.continuation.metadata.rope_delta              = tx.base->prompt->rope_delta;
+        state.continuation.metadata.rope_delta              = 0;
         state.continuation.metadata.text_kv_valid           = tx.reuse_frontier;
         state.continuation.metadata.backend_kv_valid        = tx.backend_frontier;
         state.continuation.metadata.dflash_context_frontier = tx.reuse_frontier;

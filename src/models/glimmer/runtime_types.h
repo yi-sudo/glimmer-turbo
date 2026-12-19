@@ -1,6 +1,7 @@
 #pragma once
 
-#include "models/common/qwen/frontend/frontend.h"
+#include "models/glimmer/frontend/frontend.h"
+#include "models/glimmer/frontend/prepared_prompt.h"
 #include "models/glimmer/program/program.h"
 #include "models/glimmer/session/session.h"
 #include "models/glimmer/execution/parameters.h"
@@ -11,9 +12,8 @@ struct RuntimeTypes {
     using ModelShard        = glimmer::ModelShard;
     using Parameters        = execution::Parameters;
     using Profile           = execution::ModelProfile;
-    // GLIMMER-TODO(frontend): placeholder Qwen frontend; Glimmer needs its own tokenizer/template.
-    using Frontend          = qwen::Frontend;
-    using PreparedPrompt    = qwen::PreparedPrompt;
+    using Frontend          = glimmer::Frontend;
+    using PreparedPrompt    = glimmer::PreparedPrompt;
     using OutputSession     = models::frontend::OutputSession;
     using PublishedOutput   = models::frontend::PublishedOutput;
     using SequencePlanner   = glimmer::SequencePlanner;

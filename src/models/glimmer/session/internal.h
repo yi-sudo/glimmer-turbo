@@ -30,7 +30,7 @@ struct CaptureGroup {
 };
 
 struct RequestBasePlanImpl {
-    std::shared_ptr<const qwen::PreparedPromptData> prompt;
+    std::shared_ptr<const PreparedPromptData> prompt;
     runtime::RequestPlanSummary summary;
     models::frontend::PreparedContextCache context_cache;
     ResolvedSamplingParameters sampling;
@@ -297,7 +297,7 @@ public:
     explicit SessionImpl(SessionPlan);
     std::uint64_t next_lane_mark();
     ~SessionImpl();
-    [[nodiscard]] RequestBasePlan plan_request(qwen::PreparedPromptData&& prompt,
+    [[nodiscard]] RequestBasePlan plan_request(PreparedPromptData&& prompt,
                                                const runtime::ResolvedExecutionOptions& options);
     [[nodiscard]] std::optional<SourceCandidate>
     inspect_source(const RequestBasePlan& base, std::optional<CheckpointHandle> checkpoint,
@@ -402,7 +402,7 @@ public:
 
     [[nodiscard]] std::optional<runtime::ExecutionTicket>
     start_control(std::span<const SequenceHandle>, std::span<const TokenId>, std::uint32_t stride);
-    [[nodiscard]] std::optional<runtime::ExecutionTicket> start_score(qwen::PreparedPromptData&&,
+    [[nodiscard]] std::optional<runtime::ExecutionTicket> start_score(PreparedPromptData&&,
                                                                       std::uint32_t first_target);
     [[nodiscard]] std::optional<SessionEvent> poll();
     void supply(runtime::ExecutionTicket, runtime::DecisionInput&&);

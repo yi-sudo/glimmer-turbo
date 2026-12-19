@@ -5,14 +5,14 @@
 
 namespace ninfer::models::glimmer::detail {
 
-std::optional<runtime::ExecutionTicket> SessionImpl::start_score(qwen::PreparedPromptData&& prompt,
+std::optional<runtime::ExecutionTicket> SessionImpl::start_score(PreparedPromptData&& prompt,
                                                                  std::uint32_t first_target) {
     if (!causal_scoring) throw std::logic_error("Session is not configured for causal scoring");
     if (scoring || execution || has_context_operation()) return {};
     if (prompt.token_ids.size() < 2 || prompt.token_ids.size() > capacity || !first_target ||
         first_target >= prompt.token_ids.size())
         throw std::invalid_argument("causal scoring window or target is invalid");
-    if (prompt.has_media()) throw std::invalid_argument("causal scoring accepts text tokens only");
+    if (!prompt.identity.media.empty()) throw std::invalid_argument("causal scoring accepts text tokens only");
     runtime::ResolvedExecutionOptions options;
     options.allow_prefix_reuse = false;
     auto base                  = plan_request(std::move(prompt), options);

@@ -7,6 +7,7 @@
 #include "models/common/context/directory/state.h"
 #include "models/common/context/directory/history.h"
 #include "models/common/qwen/frontend/prepared_prompt.h"
+#include "models/glimmer/frontend/prepared_prompt.h"
 #include "models/common/qwen/vision/control.h"
 #include "runtime/contract/resources.h"
 #include "runtime/executor/contract.h"

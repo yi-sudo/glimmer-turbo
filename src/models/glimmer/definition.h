@@ -2,7 +2,7 @@
 
 #include "artifact/binder.h"
 #include "artifact/materializer.h"
-#include "models/common/qwen/frontend/resources.h"
+#include "models/glimmer/frontend/resources.h"
 #include "models/glimmer/config.h"
 #include "models/glimmer/weights.h"
 
@@ -23,7 +23,7 @@ public:
     [[nodiscard]] const Config& config() const;
     [[nodiscard]] const LoadOptions& options() const;
     [[nodiscard]] const ModelWeights& weights() const;
-    [[nodiscard]] const qwen::FrontendResources& resources() const;
+    [[nodiscard]] const FrontendResources& resources() const;
     [[nodiscard]] const InstanceInfo& info() const;
     [[nodiscard]] const artifact::ArtifactId& artifact_id() const;
     [[nodiscard]] const artifact::MaterializationStats& resource_stats() const;

@@ -11,7 +11,7 @@ struct ModelDefinition::Impl {
     Config config;
     LoadOptions options;
     ModelWeights weights;
-    qwen::FrontendResources resources;
+    FrontendResources resources;
     InstanceInfo info;
     std::vector<artifact::ParameterReference> references;
     std::vector<WeightParent> parents;
@@ -28,7 +28,7 @@ const LoadOptions& ModelDefinition::options() const { return impl_->options; }
 
 const ModelWeights& ModelDefinition::weights() const { return impl_->weights; }
 
-const qwen::FrontendResources& ModelDefinition::resources() const { return impl_->resources; }
+const FrontendResources& ModelDefinition::resources() const { return impl_->resources; }
 
 const InstanceInfo& ModelDefinition::info() const { return impl_->info; }
 

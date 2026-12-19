@@ -82,16 +82,15 @@ std::unique_ptr<ModelShard> Startup::materialize(DeviceContext& device, WeightPl
     return materialize_model(std::move(resolved), device, &observer);
 }
 
-qwen::Frontend Startup::frontend(const EngineOptions& options) const {
-    return qwen::make_frontend(definition_->resources(),
-                               {.chat_template_path       = options.chat_template_path,
-                                .grammar_cache_bytes      = options.grammar_cache_bytes,
-                                .vision_enabled           = options.enable_vision,
-                                .max_context              = options.max_context,
-                                .media_cache_bytes        = options.media_cache_bytes,
-                                .media_live_bytes         = options.media_live_bytes,
-                                .media_preprocess_threads = options.media_preprocess_threads},
-                               default_sampling(architecture_));
+Frontend Startup::frontend(const EngineOptions& options) const {
+    return make_frontend(definition_->resources(),
+                         {.chat_template_path       = options.chat_template_path,
+                          .grammar_cache_bytes      = options.grammar_cache_bytes,
+                          .vision_enabled           = options.enable_vision,
+                          .max_context              = options.max_context,
+                          .media_cache_bytes        = options.media_cache_bytes,
+                          .media_live_bytes         = options.media_live_bytes,
+                          .media_preprocess_threads = options.media_preprocess_threads});
 }
 
 GraphPreparationPlan Startup::graph_plan(const EngineOptions& options,

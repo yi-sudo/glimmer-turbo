@@ -10,6 +10,7 @@
 #include "models/common/context/recovery.h"
 #include "models/common/context/release_inventory.h"
 #include "models/common/qwen/frontend/prepared_prompt.h"
+#include "models/glimmer/frontend/prepared_prompt.h"
 #include "models/glimmer/definition.h"
 #include "models/glimmer/planning.h"
 #include "models/glimmer/work.h"
@@ -363,7 +364,7 @@ public:
     ~Session() noexcept;
     Session(const Session&)            = delete;
     Session& operator=(const Session&) = delete;
-    [[nodiscard]] RequestBasePlan plan_request(qwen::PreparedPrompt&& prompt,
+    [[nodiscard]] RequestBasePlan plan_request(PreparedPrompt&& prompt,
                                                const runtime::ResolvedExecutionOptions& options);
     [[nodiscard]] std::optional<SourceCandidate>
     inspect_source(const RequestBasePlan& base, std::optional<CheckpointHandle> checkpoint,
@@ -498,7 +499,7 @@ public:
     [[nodiscard]] std::uint32_t decode_frontier(SequenceHandle) const;
     [[nodiscard]] std::optional<runtime::ExecutionTicket>
     start_control(std::span<const SequenceHandle>, std::span<const TokenId>, std::uint32_t stride);
-    [[nodiscard]] std::optional<runtime::ExecutionTicket> start_score(qwen::PreparedPrompt&&,
+    [[nodiscard]] std::optional<runtime::ExecutionTicket> start_score(PreparedPrompt&&,
                                                                       std::uint32_t first_target);
     [[nodiscard]] std::optional<SessionEvent> poll();
     void supply(runtime::ExecutionTicket, runtime::DecisionInput&&);

@@ -26,15 +26,8 @@ void validate_sampling(const ResolvedSamplingParameters& sampling) {
 } // namespace
 
 context::InputIdentityView RequestBasePlanImpl::identity_view(context::TokenView tokens) const {
-    context::InputIdentityView out{.tokens          = tokens,
-                                   .types           = prompt->token_types,
-                                   .generated_delta = prompt->rope_delta,
-                                   .media           = media};
-    const auto count = prompt->token_ids.size();
-    for (std::size_t axis = 0; axis < 3; ++axis)
-        out.positions[axis] =
-            std::span<const std::int32_t>(prompt->positions).subspan(axis * count, count);
-    return out;
+    // Text only: positions are token ordinals and generated tokens continue them (delta 0).
+    return {.tokens = tokens, .media = media};
 }
 
 bool RequestBasePlanImpl::accepts_capture(std::uint32_t frontier) const noexcept {
@@ -50,7 +43,7 @@ CaptureGroup RequestBasePlanImpl::capture_group(std::uint32_t frontier) const {
     return {.frontier = frontier};
 }
 
-RequestBasePlan SessionImpl::plan_request(qwen::PreparedPromptData&& prompt,
+RequestBasePlan SessionImpl::plan_request(PreparedPromptData&& prompt,
                                           const runtime::ResolvedExecutionOptions& options) {
     if (prompt.token_ids.empty()) { throw std::invalid_argument("prompt must contain tokens"); }
     if (prompt.token_ids.size() > capacity) {
@@ -64,24 +57,9 @@ RequestBasePlan SessionImpl::plan_request(qwen::PreparedPromptData&& prompt,
             throw std::invalid_argument("prompt contains token outside the public token domain");
         }
     }
-    if (prompt.token_types.size() != prompt.token_ids.size() ||
-        prompt.positions.size() != 3ULL * prompt.token_ids.size()) {
-        throw std::invalid_argument("prepared prompt token metadata has an invalid shape");
-    }
-    if (prompt.has_media() != !prompt.media_payloads.empty() ||
-        prompt.media_payloads.size() != prompt.vision_items.size()) {
-        throw std::invalid_argument("prepared prompt media payload is incomplete");
-    }
-    for (std::size_t i = 0; i < prompt.media_payloads.size(); ++i) {
-        if (!prompt.media_payloads[i] ||
-            prompt.media_payloads[i]->features_per_patch != qwen::kPreparedVisionPatchFeatures ||
-            prompt.media_payloads[i]->patch_elements !=
-                prompt.vision_items[i].patch_count * qwen::kPreparedVisionPatchFeatures) {
-            throw std::invalid_argument("prepared prompt media item payload has an invalid shape");
-        }
-    }
-    if (prompt.has_media() && !vision_enabled) {
-        throw std::invalid_argument("Vision is disabled for this Engine");
+    // The Glimmer frontend is text only for now: positions are the token indices (rope_delta 0).
+    if (!prompt.identity.media.empty() || !prompt.media_payloads.empty()) {
+        throw std::invalid_argument("Glimmer media input is not supported yet");
     }
     validate_sampling(options.sampling);
     if (const auto& rewrite = prompt.identity.rewrite_checkpoint;
@@ -106,19 +84,12 @@ RequestBasePlan SessionImpl::plan_request(qwen::PreparedPromptData&& prompt,
     base->allow_prefix_reuse             = options.allow_prefix_reuse && prompt.identity.reusable;
     base->summary.publish_continuation =
         options.allow_prefix_reuse && prompt.identity.reusable && context_cache.enabled;
-    if (prompt.has_media()) {
-        if (!plan.vision_max_features) {
-            throw std::logic_error("Vision prompt has no startup workspace plan");
-        }
-        base->vision = qwen::prepare_vision_input(prompt, *plan.profile->config.vision,
-                                                  plan.vision_max_features);
-    }
 
     base->prefix_identity_tag = static_cast<std::uint32_t>(speculative_backend) |
                                 (static_cast<std::uint32_t>(plan.proposal_head) << 8U) |
                                 (static_cast<std::uint32_t>(plan.kv_storage) << 16U);
-    base->prompt = std::make_shared<const qwen::PreparedPromptData>(std::move(prompt));
-    for (const auto& item : base->prompt->vision_items) base->media.push_back({&item});
+    base->prompt = std::make_shared<const PreparedPromptData>(std::move(prompt));
+    for (const auto& media : base->prompt->identity.media) base->media.push_back({&media.item, &media.preparation_digest});
     base->query = context::PrefixQuery(prefixes, base->prefix_identity_tag, base->identity_view());
     if (base->summary.publish_continuation) {
         const auto& prepared = *base->prompt;

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "models/common/bindings.h"
-#include "models/common/qwen/frontend/resources.h"
+#include "models/glimmer/frontend/resources.h"
 #include "models/glimmer/config.h"
 #include "models/glimmer/weights.h"
 
@@ -9,9 +9,7 @@
 
 namespace ninfer::models::glimmer::loading {
 
-// GLIMMER-TODO(frontend): Qwen frontend resources are a placeholder until glimmer/frontend exists.
-[[nodiscard]] qwen::FrontendResources bind_resources(artifact::Binder& binder,
-                                                     const Config& config);
+[[nodiscard]] FrontendResources bind_resources(artifact::Binder& binder, const Config& config);
 
 [[nodiscard]] AttentionWeights bind_attention(Bindings& bindings, const TextConfig& config,
                                               const std::string& prefix);

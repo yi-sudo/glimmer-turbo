@@ -596,8 +596,8 @@ runtime::PauseCostQuote Session::pause_cost(SequenceHandle h, const PauseOption&
                           : s.continuation.metadata.execution_frontier;
     const auto work = [&](std::uint32_t begin) {
         return models::vision::recovery_work(
-            control.base->prompt->vision_items,
-            [](const auto& item) -> const auto& { return item; }, begin, end, p.prefill_chunk,
+            control.base->prompt->identity.media,
+            [](const auto& media) -> const auto& { return media.item; }, begin, end, p.prefill_chunk,
             p.plan.vision_max_features);
     };
     runtime::PauseCostQuote quote;

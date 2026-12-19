@@ -33,7 +33,7 @@ public:
                                                   std::size_t available_host_bytes) const;
     [[nodiscard]] std::unique_ptr<ModelShard> materialize(DeviceContext&, WeightPlacement,
                                                           const StartupObserver&);
-    [[nodiscard]] qwen::Frontend frontend(const EngineOptions&) const;
+    [[nodiscard]] Frontend frontend(const EngineOptions&) const;
     [[nodiscard]] GraphPreparationPlan graph_plan(const EngineOptions&,
                                                   const ExecutionPreparation&) const;
     [[nodiscard]] Calibration calibrate(const execution::Parameters&, DeviceContext&,
