@@ -1,4 +1,4 @@
-// Row-independence probe for the Glimmer NVFP4 W4A16 routes at 17..256 columns (split-K MMA),
+// Row-independence probe for the Glimmer NVFP4 W4A16 routes at 17..256 columns and attention prefill chunks (split-K MMA),
 // including the output head and the DFlash-2 drafter projections.
 //
 // For every Glimmer projection shape, policy and token count T, column j of the output must depend
@@ -56,14 +56,19 @@ int main() {
     const std::pair<int, int> shapes[] = {{4096, 6656}, {256, 6656},   {6656, 4096},
                                           {1024, 6656}, {6656, 33280}, {202112, 6656}};
     const int tokens[]                 = {17, 24, 33, 48, 64, 100, 112, 128, 129, 160, 256};
-    DeviceBuffer x_device(dev, std::size_t(33280) * 256 * 2);
-    DeviceBuffer y_device(dev, std::size_t(202112) * 256 * 2);
+    // Prefill chunk extents for the target attention projections (k <= 6656, n <= 6656).
+    const int prefill_tokens[] = {300, 512, 1024, 2048};
+    DeviceBuffer x_device(dev, std::max(std::size_t(33280) * 256, std::size_t(6656) * 2048) * 2);
+    DeviceBuffer y_device(dev, std::max(std::size_t(202112) * 256, std::size_t(6656) * 2048) * 2);
     DeviceBuffer ws(dev, std::size_t(256) << 20);
     int failures = 0, checks = 0;
     for (auto [n, k] : shapes) {
         auto w = make(n, k, 21 + n + k);
         for (auto policy : {ops::LinearPolicy::A16Only}) {
-            for (int t : tokens) {
+            std::vector<int> extents(std::begin(tokens), std::end(tokens));
+            if ((n == 4096 || n == 256) ? k == 6656 : (n == 6656 && k == 4096))
+                extents.insert(extents.end(), std::begin(prefill_tokens), std::end(prefill_tokens));
+            for (int t : extents) {
                 std::mt19937 rng(1000 + t);
                 std::vector<std::uint16_t> x(std::size_t(k) * t);
                 for (int c = 0; c < t; ++c) fill_column(x, k, c, rng);

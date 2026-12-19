@@ -28,10 +28,13 @@ Nvfp4Launch select_a16(int tokens) {
     if (tokens <= 8) return nvfp4_linear_a16_sliced_k<Geometry, Small>;
     using namespace glimmer_a16;
     if (tokens <= 32) return linear<Geometry, R128T32<4>>;
-    if (tokens <= 64) return linear<Geometry, R128T32<2>>;
+    if (tokens <= 64) return linear<Geometry, R128T64<4>>;
     if (tokens <= 128) return linear<Geometry, R128T64<2>>;
     if (tokens <= 256) return linear<Geometry, R128T128<2>>;
-    return nvfp4_linear_a16_mma<Geometry, Nvfp4A16MmaSchedule<64, 128, 64, 64, 16, 2, 2>>;
+    // Prefill chunks.
+    if (tokens <= 512) return linear<Geometry, R128T128<1>>;
+    if (tokens <= 1024) return linear<Geometry, R128T128<2>>;
+    return linear<Geometry, R128T128<1>>;
 }
 
 void launch_a16(const Tensor& x, const Weight& w, Tensor& y, cudaStream_t stream) {

@@ -30,7 +30,10 @@ Nvfp4Launch select_a16(int tokens) {
     if (tokens <= 64) return linear<Geometry, R64T16S8>;
     if (tokens <= 128) return linear<Geometry, R64T32<8>>;
     if (tokens <= 256) return linear<Geometry, R64T32<4>>;
-    return nvfp4_linear_a16_mma<Geometry, Nvfp4A16MmaSchedule<64, 128, 64, 64, 16, 2, 2>>;
+    // Prefill chunks.
+    if (tokens <= 512) return linear<Geometry, R128T32<4>>;
+    if (tokens <= 1024) return linear<Geometry, R128T64<4>>;
+    return linear<Geometry, R128T64<2>>;
 }
 
 void launch_a16(const Tensor& x, const Weight& w, Tensor& y, cudaStream_t stream) {

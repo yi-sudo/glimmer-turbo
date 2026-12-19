@@ -1,5 +1,5 @@
 // Glimmer 1.5 NVFP4 W4A16 projections at the token extents of batched decode and DFlash-2
-// verification (17..256 columns), where the split-K MMA routes are selected. FP64 oracle through
+// verification (17..256 columns) and prompt-prefill chunks (up to 2048 columns), where the split-K MMA routes are selected. FP64 oracle through
 // the repo projection runner; one graph-replay point per shape.
 #include "ops/linear/projection/runner.h"
 
@@ -29,6 +29,12 @@ int main(int argc, char** argv) {
                         std::pair{1024, 6656}, std::pair{6656, 33280}}) {
         keep.push_back(calls({9, 16, 17, 24, 32, 33, 48, 64, 65, 96, 112, 128, 129, 160, 200, 256},
                              128));
+        add_shape(suite, QType::NVFP4, ActivationRecipe::Hashed, make_nvfp4_weight,
+                  {n, k, seed++, Comparison::Sampled, false, keep.back()});
+    }
+    // Target attention projections at prompt-prefill chunk extents.
+    for (auto [n, k] : {std::pair{4096, 6656}, std::pair{256, 6656}, std::pair{6656, 4096}}) {
+        keep.push_back(calls({257, 300, 512, 513, 777, 1024, 1025, 1500, 2048}, 1024));
         add_shape(suite, QType::NVFP4, ActivationRecipe::Hashed, make_nvfp4_weight,
                   {n, k, seed++, Comparison::Sampled, false, keep.back()});
     }
