@@ -20,3 +20,13 @@ ninfer_op_oracle_options(glimmer_ops)
 target_link_libraries(glimmer_ops PRIVATE ninfer_ops ninfer_op_test_support)
 glimmer_linear(glimmer_linear_direct ${_g}/glimmer_linear_direct.cpp)
 ninfer_add_op_test(glimmer_ctxkv SOURCES ${_g}/glimmer_ctxkv.cpp ${_g}/../kv_cache/context_kv_materialize_bf16.cpp LIBRARIES ninfer_ops)
+
+# K3 (DFlash-2 drafter): numeric tests for the drafter geometries.
+glimmer_linear(glimmer_drafter_linear_projection ${_g}/drafter_linear_projection.cpp
+  ${_l}/projection/runner.cpp ${_l}/projection/output_scan.cu)
+glimmer_linear(glimmer_drafter_linear_split ${_g}/drafter_linear_split.cpp ${_l}/split/runner.cpp)
+glimmer_linear(glimmer_drafter_linear_swiglu ${_g}/drafter_linear_swiglu.cpp ${_l}/swiglu/runner.cpp)
+add_executable(glimmer_drafter_linear_topk ${_g}/drafter_linear_topk.cpp)
+ninfer_test_includes(glimmer_drafter_linear_topk)
+ninfer_op_oracle_options(glimmer_drafter_linear_topk)
+target_link_libraries(glimmer_drafter_linear_topk PRIVATE ninfer_ops ninfer_op_test_support)
