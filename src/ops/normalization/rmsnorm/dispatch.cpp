@@ -34,6 +34,8 @@ Instance select_instance(Epilogue kind, Operands operands, std::int32_t sms) {
         return Instance::D128Block256;
     }
     if (!gated(kind) && d == 5120) return Instance::D5120;
+    // Glimmer hidden size (6656 = 256 threads x 13 BF16 pairs); not a multiple of 1024.
+    if (!gated(kind) && d == 6656) return Instance::D6656;
     if (kind == Epilogue::Offset && d == 256) return Instance::D256;
     if (kind == Epilogue::Plain && d == 128) return Instance::D128Block128;
     if (d >= 64 && d <= 256 && d % 64 == 0) {
