@@ -1,5 +1,5 @@
 #include "models/glimmer/session/internal.h"
-#include "models/common/qwen/vision/control.h"
+#include "models/glimmer/vision/control.h"
 #include "models/common/context/work.h"
 
 #include <algorithm>
@@ -85,7 +85,7 @@ BindingPlan SessionImpl::plan_binding(const RequestBasePlan& base, runtime::Lane
     if (base.impl_->vision &&
         (first.kind == ExecutionUnitKind::Prefill || first.kind == ExecutionUnitKind::Replay)) {
         first.main_frontier =
-            vision::Window{}.limit({}, base.impl_->vision->units, transaction.reuse_frontier,
+            models::vision::Window{}.limit({}, base.impl_->vision->units, transaction.reuse_frontier,
                                    first.main_frontier, plan.vision_max_features);
         first.backend_frontier = speculative_backend == SpeculativeBackend::Mtp
                                      ? (first.main_frontier ? first.main_frontier - 1 : 0)

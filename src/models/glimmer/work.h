@@ -8,7 +8,7 @@
 #include "models/common/context/directory/history.h"
 #include "models/common/qwen/frontend/prepared_prompt.h"
 #include "models/glimmer/frontend/prepared_prompt.h"
-#include "models/common/qwen/vision/control.h"
+#include "models/glimmer/vision/control.h"
 #include "runtime/contract/resources.h"
 #include "runtime/executor/contract.h"
 
@@ -19,10 +19,6 @@
 #include <optional>
 #include <variant>
 #include <vector>
-
-namespace ninfer::models::qwen {
-struct VisionExecutionInput;
-}
 
 namespace ninfer::models::glimmer {
 
@@ -49,7 +45,7 @@ struct InputWindow {
     std::vector<TokenId> tokens;
     // Axis-major positions for the exact input window.
     std::vector<std::int32_t> rope_positions;
-    std::optional<qwen::VisionWork> visual;
+    std::optional<vision::Work> visual;
     std::uint32_t prompt_begin = 0;
 };
 

@@ -6,7 +6,8 @@
 
 #include "models/common/context/transfer.h"
 #include "models/common/graph/suite.h"
-#include "models/common/qwen/vision/vision.h"
+#include "models/common/vision/execution.h"
+#include "models/glimmer/vision/execution.h"
 #include "models/glimmer/program/program.h"
 #include "models/glimmer/execution/attention.h"
 #include "models/glimmer/execution/draft.h"
@@ -83,6 +84,7 @@ struct ComputeOperation {
     GpuExecutionObservation gpu;
     AttentionWorkCounters attention;
     std::optional<Tensor> input_embeddings;
+    std::optional<models::vision::EmbeddingView> visual_embeddings;
     std::optional<PackedPrefill> packed_prefill;
     std::unique_ptr<execution::TextRun> text;
     TargetGraphBody* graph_target = nullptr;

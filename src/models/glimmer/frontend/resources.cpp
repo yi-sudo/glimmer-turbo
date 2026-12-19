@@ -110,7 +110,7 @@ void parse_resources(FrontendResources& resources, std::uint32_t embedding_rows)
 }
 
 FrontendResources bind_resources(artifact::Binder& binder, std::uint32_t embedding_rows,
-                                 bool /*vision*/) {
+                                 bool vision) {
     const auto bytes = [&](std::string_view component, std::string_view role) {
         const auto data = binder.resource_bytes(binder.resource(component, role));
         return std::string_view(reinterpret_cast<const char*>(data.data()), data.size());
@@ -121,6 +121,16 @@ FrontendResources bind_resources(artifact::Binder& binder, std::uint32_t embeddi
     resources.text.chat_template_jinja    = bytes("text", "chat_template.jinja");
     resources.text.generation_config_json = bytes("text", "generation_config.json");
     parse_resources(resources, embedding_rows);
+    if (vision) {
+        try {
+            resources.processor = vision::parse_processor_config(bytes("vision", "processor_config.json"));
+        } catch (const artifact::ArtifactError&) {
+            throw;
+        } catch (const std::exception& error) {
+            throw artifact::ArtifactError(std::string("invalid Glimmer processor_config.json: ") +
+                                          error.what());
+        }
+    }
     return resources;
 }
 

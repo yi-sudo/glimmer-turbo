@@ -32,8 +32,15 @@ context::InputIdentityView RequestBasePlanImpl::identity_view(context::TokenView
 
 bool RequestBasePlanImpl::accepts_capture(std::uint32_t frontier) const noexcept {
     if (frontier == 0 || frontier > summary.prompt_tokens) { return false; }
-    if (vision && !vision->can_checkpoint(frontier)) return false;
+    if (vision && !complete_frontier(frontier)) return false;
     return true;
+}
+
+bool RequestBasePlanImpl::complete_frontier(std::uint32_t frontier) const noexcept {
+    try {
+        return complete_input_frontier(
+            prompt->prefix_view(), std::min<std::size_t>(frontier, prompt->token_ids.size()));
+    } catch (...) { return false; }
 }
 
 CaptureGroup RequestBasePlanImpl::capture_group(std::uint32_t frontier) const {
@@ -57,9 +64,20 @@ RequestBasePlan SessionImpl::plan_request(PreparedPromptData&& prompt,
             throw std::invalid_argument("prompt contains token outside the public token domain");
         }
     }
-    // The Glimmer frontend is text only for now: positions are the token indices (rope_delta 0).
-    if (!prompt.identity.media.empty() || !prompt.media_payloads.empty()) {
-        throw std::invalid_argument("Glimmer media input is not supported yet");
+    // Positions are token ordinals for text and media alike (rope_delta 0).
+    if (prompt.media_payloads.size() != prompt.identity.media.size())
+        throw std::invalid_argument("prepared prompt media payload is incomplete");
+    std::shared_ptr<const vision::ExecutionInput> vision_input;
+    if (!prompt.identity.media.empty()) {
+        if (!plan.vision_max_features || !plan.profile->config.vision)
+            throw std::invalid_argument("Glimmer Vision was not prepared for this instance");
+        std::vector<models::frontend::VisionItem> items;
+        items.reserve(prompt.identity.media.size());
+        for (const auto& media : prompt.identity.media) items.push_back(media.item);
+        vision_input = vision::prepare_input(
+            items, prompt.media_payloads, static_cast<std::uint32_t>(prompt.token_ids.size()),
+            prompt.prepare.raw_patches, prompt.prepare.vision_tokens, *plan.profile->config.vision,
+            plan.vision_max_features);
     }
     validate_sampling(options.sampling);
     if (const auto& rewrite = prompt.identity.rewrite_checkpoint;
@@ -81,6 +99,7 @@ RequestBasePlan SessionImpl::plan_request(PreparedPromptData&& prompt,
                                                ? FinishReason::OutputLimit
                                                : FinishReason::ContextCapacity;
     base->sampling                       = options.sampling;
+    base->vision                         = std::move(vision_input);
     base->allow_prefix_reuse             = options.allow_prefix_reuse && prompt.identity.reusable;
     base->summary.publish_continuation =
         options.allow_prefix_reuse && prompt.identity.reusable && context_cache.enabled;
@@ -144,14 +163,14 @@ UnitDemand SessionImpl::next_unit(const SequenceState& state, const RequestContr
             throw std::logic_error("prefill demand requires a prefill cursor");
         const auto prompt = request.prefill->prompt_tokens;
         const auto limit  = tokens ? f + std::min(tokens, prompt - f) : prompt;
-        out.main_frontier = window_end(state, request, f, limit, vision::Window{});
+        out.main_frontier = window_end(state, request, f, limit, models::vision::Window{});
         break;
     }
     case ExecutionUnitKind::Replay:
         if (request.lifecycle != Lifecycle::Replaying)
             throw std::logic_error("request is not replaying");
         out.main_frontier = window_end(state, request, request.replay_cursor, request.replay_target,
-                                       vision::Window{});
+                                       models::vision::Window{});
         break;
     case ExecutionUnitKind::Decode:
         if (request.lifecycle != Lifecycle::Active || tokens != 1 || f >= capacity)

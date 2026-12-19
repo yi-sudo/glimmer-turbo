@@ -64,11 +64,22 @@ std::shared_ptr<const ModelDefinition> read_definition(const artifact::Reader& r
     out->config      = parse_config(reader.directory(), options);
     artifact::Binder binder(reader);
     out->resources = loading::bind_resources(binder, out->config);
+    if (out->config.vision) {
+        const auto& vision = *out->config.vision;
+        if (!out->resources.processor)
+            throw artifact::ArtifactError("Glimmer Vision requires processor_config.json");
+        const auto& processor = *out->resources.processor;
+        if (processor.patch_size != vision.patch_size ||
+            processor.temporal_patch != vision.temporal_patch ||
+            processor.merge_size != vision.merge_size ||
+            processor.features_per_patch() != vision.patch_width())
+            throw artifact::ArtifactError("Glimmer processor geometry differs from Vision config");
+    }
     Bindings bindings(binder);
     const auto& text  = out->config.text;
     out->weights.text = loading::bind_text(bindings, text, options);
     if (out->config.vision) {
-        out->weights.vision = qwen::bind_vision(bindings, *out->config.vision, text.hidden_size);
+        out->weights.vision = vision::bind_vision(bindings, *out->config.vision);
     }
     if (out->config.draft) {
         out->weights.draft =

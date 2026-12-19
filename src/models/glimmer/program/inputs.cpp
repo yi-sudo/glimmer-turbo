@@ -135,6 +135,7 @@ void RankProgramImpl::initialize_forward(ComputeOperation& operation, const Forw
         frame.host_ingress.previous_rope[axis] = row.tail_rope_position[axis];
     upload_ingress();
     operation.input_embeddings.reset();
+    operation.visual_embeddings.reset();
     if (!operation.width) return;
     auto host = frame.host_input_view(static_cast<int>(operation.width), 1);
     std::copy_n(window.tokens.begin() + offset, operation.width,
@@ -154,40 +155,23 @@ void RankProgramImpl::initialize_forward(ComputeOperation& operation, const Forw
         const auto& visual = *window.visual;
         auto& storage      = *resources.vision;
         if (storage.begin(visual.window)) {
-            if (!visual.input) throw std::logic_error("Vision production has no encoder batch");
-            const auto& batch = visual.input->batches.at(0);
+            if (!visual.input || visual.input->batch.features != visual.window.plan->features)
+                throw std::logic_error("Vision batch differs from its output window");
+            const auto& batch = visual.input->batch;
             auto output       = storage.output(0, batch.features);
-            qwen::VisionContext encoder(device.execution_view(), *parameters.profile->config.vision,
-                                        *parameters.vision);
-            const auto bytes = encoder.encode(batch, output, resources.workspace_storage.span(),
-                                              storage.staging());
+            const auto bytes  = vision::encode(*parameters.profile->config.vision,
+                                               *parameters.vision, batch, output,
+                                               resources.workspace_storage.span(),
+                                               storage.staging(), device.execution_view());
             storage.produced(bytes);
             workspace_peak = std::max(workspace_peak, bytes);
         }
-        const auto slices =
-            vision::embedding_slices(*visual.window.plan, prompt_begin, operation.width);
-        if (!slices.empty()) {
-            const auto input = frame.input_view(operation.width, 1);
-            auto embeddings  = frame.input_embeddings.slice(1, 0, operation.width);
-            ops::embedding(input.ids.view({static_cast<int>(operation.width)}),
-                           parameters.text.token_embedding, embeddings, device.execution_view());
-            std::size_t offset = 0;
-            for (const auto& slice : slices) {
-                const auto n = slice.destination_columns.size();
-                auto host    = frame.host_visual_indices.slice(0, offset, n);
-                auto indices = frame.visual_indices.slice(0, offset, n);
-                std::copy(slice.destination_columns.begin(), slice.destination_columns.end(),
-                          static_cast<std::int32_t*>(host.data));
-                copy_bytes_async({indices.data, indices.bytes(), indices.device},
-                                 {host.data, host.bytes(), host.device, true},
-                                 device.execution_view());
-                auto source = storage.output(slice.source_begin, n);
-                ops::scatter(source, indices, embeddings, device.execution_view());
-                offset += n;
-            }
-            operation.input_embeddings =
-                embeddings.view({embeddings.ne[0], static_cast<int>(operation.width), 1});
-        }
+        // Text rows keep the normal embed_norm path (TextRun::prefix); these vision rows are
+        // scattered over the placeholder columns afterwards.
+        const auto& host = frame.host_visual_indices;
+        operation.visual_embeddings = models::vision::prepare_embedding_view(
+            storage, *visual.window.plan, prompt_begin, operation.width, frame.visual_indices,
+            {host.data, host.bytes(), host.device, true}, device.execution_view());
     }
 }
 

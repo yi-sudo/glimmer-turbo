@@ -34,6 +34,13 @@ void capture(const char* name, const Tensor& value, const Tensor& positions,
 void capture_logits_raw(const Tensor& raw, std::int32_t rows, CudaExecutionView execution);
 void capture_logits_final(const Tensor& final, std::int32_t rows, CudaExecutionView execution);
 
+// Test-only: with NINFER_GLIMMER_DUMP_EMBED naming a directory, every sequence-update chunk writes
+// the residual stream entering layer 0 (token rows after embed_norm, vision rows scattered) to
+// <dir>/embed_<first position>_<columns>.bin: i32 rows, i32 columns, i32 positions[columns], then
+// BF16 [columns][rows]. Synchronizes the execution stream; off by default.
+[[nodiscard]] bool embed_dump_enabled();
+void dump_embeddings(const Tensor& value, const Tensor& positions, CudaExecutionView execution);
+
 // Layer branches are dumped for layers [0, kBranchLayers).
 inline constexpr std::uint32_t kBranchLayers = 4;
 

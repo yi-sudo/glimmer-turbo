@@ -12,4 +12,5 @@ target_sources(ninfer_model_control PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/message_decoder.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/tool_grammar.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/media_expansion.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/processor.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/prefix_identity.cpp")

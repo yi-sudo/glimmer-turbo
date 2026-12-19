@@ -100,7 +100,7 @@ InputWindow SessionImpl::input_window(const SequenceState& state, std::uint32_t 
 
 std::uint32_t SessionImpl::window_end(const SequenceState& state, const RequestControl& request,
                                       std::uint32_t begin, std::uint32_t end,
-                                      const vision::Window& window) const {
+                                      const models::vision::Window& window) const {
     end = std::min(end, begin + prefill_chunk);
     if (request.capture_reservation) end = std::min(end, request.capture_reservation->frontier);
     if (begin < request.base->summary.prompt_tokens)
@@ -178,18 +178,19 @@ void SessionImpl::submit_releases() {
     releases.clear();
 }
 
-std::optional<qwen::VisionWork>
+std::optional<vision::Work>
 SessionImpl::prepare_visual(const SequenceState& state, std::uint32_t begin, std::uint32_t end) {
     const auto& request = requests[state.lane];
     const auto& source  = request.base->vision;
     if (!source || begin >= end) return {};
     const auto* active = vision_window.current();
     if (active && active->owner.sequence == state.id && active->owner.residency == state.residency)
-        return qwen::prepare_vision_work(vision_window.reserve(active->owner, {}), source, 1);
-    auto planned = vision::plan_window(source->units, begin, end, plan.vision_max_features, 1);
+        return vision::prepare_work(vision_window.reserve(active->owner, {}), source);
+    auto planned =
+        models::vision::plan_window(source->units, begin, end, plan.vision_max_features, 1);
     if (!planned) return {};
-    return qwen::prepare_vision_work(
-        vision_window.reserve({state.id, state.residency}, std::move(planned)), source, 1);
+    return vision::prepare_work(
+        vision_window.reserve({state.id, state.residency}, std::move(planned)), source);
 }
 
 } // namespace ninfer::models::glimmer::detail

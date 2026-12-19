@@ -1,6 +1,6 @@
 #pragma once
 
-#include "models/common/qwen/vision/parameters.h"
+#include "models/glimmer/vision/weights.h"
 
 #include "models/glimmer/execution/dense_mlp.h"
 #include "models/glimmer/model.h"
@@ -108,7 +108,7 @@ public:
     const ModelShard& model;
     const std::shared_ptr<const ModelProfile> profile;
     TextParameters text;
-    std::optional<qwen::VisionParameters> vision;
+    std::optional<vision::VisionParameters> vision;
     std::optional<DraftParameters> draft;
     std::optional<ProposalParameters> proposal;
 };

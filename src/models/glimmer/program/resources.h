@@ -63,7 +63,7 @@ struct WorkspaceSpec {
     std::size_t dflash_round     = 0;
     std::size_t causal_score     = 0;
     std::size_t general_capacity = 0;
-    std::optional<vision::Capacity> vision;
+    std::optional<models::vision::Capacity> vision;
     std::size_t capacity = 0;
 };
 
@@ -112,7 +112,7 @@ public:
     StateImageViews state_images;
     std::optional<DFlashPersistentState> dflash;
     Tensor token_counts;
-    std::optional<vision::Storage> vision;
+    std::optional<models::vision::Storage> vision;
     ExecutionFrame frame;
 private:
     std::vector<Replay> replay_widths;

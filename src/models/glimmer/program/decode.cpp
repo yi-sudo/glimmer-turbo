@@ -215,6 +215,7 @@ void RankProgramImpl::begin_target(ComputeOperation& operation) {
                                  frame.state_destination_offsets.slice(0, 0, batch),
                                  operation.input_embeddings};
     inputs.active_tokens              = active_tokens;
+    if (forward) inputs.visual = operation.visual_embeddings;
     execution::TextStateUpdate update = execution::StepUpdate{};
     if (forward) {
         const auto& row = operation.rows[operation.forward_row];

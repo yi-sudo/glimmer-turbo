@@ -1,5 +1,6 @@
 #pragma once
 
+#include "models/common/vision/execution.h"
 #include "models/glimmer/execution/attention.h"
 #include "models/glimmer/state/decoder_state.h"
 #include "models/glimmer/state/state_image.h"
@@ -27,7 +28,8 @@ struct TextExecutionView {
 // SequenceUpdate, whose Host offsets equal row 0). The sliding layers read and update their cyclic
 // KV in place in the destination record; the session copies the persistent group into a new
 // destination before it differs from the source. Embeddings, when supplied, are immutable BF16
-// [H,W,B] with visual replacements already applied.
+// [H,W,B] with visual replacements already applied. `visual` (B=1 sequence chunks only) holds
+// final vision rows that replace the normalized token embeddings at chunk-relative columns.
 struct TextInputs {
     Tensor ids;
     Tensor cache_positions;
@@ -38,6 +40,7 @@ struct TextInputs {
     Tensor state_destination_offsets;
     std::optional<Tensor> input_embeddings;
     std::uint32_t active_tokens = 0;
+    std::optional<models::vision::EmbeddingView> visual;
 };
 
 // SequenceUpdate publishes a complete B=1 sequence; its sole valid extent is W. StepUpdate

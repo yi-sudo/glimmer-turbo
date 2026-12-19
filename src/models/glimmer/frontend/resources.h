@@ -1,9 +1,11 @@
 #pragma once
 
 #include "models/common/frontend/resources.h"
+#include "models/glimmer/vision/image.h"
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -57,14 +59,15 @@ struct FrontendResources {
     // still be called).
     std::shared_ptr<const std::vector<TokenId>> control_to_user;
     std::shared_ptr<const std::vector<TokenId>> control_to_header;
+    // Image processor settings (vision component's processor_config.json); bound with vision only.
+    std::optional<vision::ProcessorConfig> processor;
 
     [[nodiscard]] std::uint32_t control_token_limit() const;
 };
 
 void parse_resources(FrontendResources& resources, std::uint32_t embedding_rows);
 
-// The vision flag is accepted so the family can bind uniformly; vision resources are not yet
-// consumed by this frontend.
+// With `vision`, also binds and parses the vision component's processor_config.json.
 FrontendResources bind_resources(artifact::Binder& binder, std::uint32_t embedding_rows,
                                  bool vision);
 
