@@ -79,8 +79,9 @@ causal_sliding_window_attention_graph_profile(AttentionHeadGeometry geometry, st
                                               std::int32_t tokens);
 
 /**
- * Causal sliding-window GQA with D=128, (Hq,Hkv)=(16,2), window=2048, scale=1/sqrt(128),
- * T=1..16, B>0 and buckets K2 through M1.
+ * Causal sliding-window GQA with D=128, (Hq,Hkv)=(16,2) or (32,2), window=2048, T=1..16, B>0
+ * and buckets K2 through M1. (16,2) requires scale=1/sqrt(128); (32,2) accepts any finite
+ * positive scale (the caller folds a query multiplier into it).
  *
  * Uses the operand layouts, cyclic cache, aliasing, bucket bounds, and exact zero tails of
  * sliding_window_attention. Q, temporary K/V and out are 16-byte aligned. For a live query

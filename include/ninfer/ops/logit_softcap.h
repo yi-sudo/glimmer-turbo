@@ -16,4 +16,12 @@ namespace ninfer::ops {
  */
 void logit_softcap(const Tensor& x, float softcap, Tensor& out, CudaExecutionView execution);
 
+/**
+ * Pre-scaled form: out[i] = softcap * tanh(scale * FP32(x[i]) / softcap), rounded once to the
+ * operand dtype. scale is positive and finite; the product scale*FP32(x) is one FP32 rounding.
+ * scale = 1 is bit-identical to the unscaled form. Layout, alias and graph rules are the same.
+ */
+void logit_softcap(const Tensor& x, float scale, float softcap, Tensor& out,
+                   CudaExecutionView execution);
+
 } // namespace ninfer::ops

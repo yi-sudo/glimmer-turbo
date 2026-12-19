@@ -161,7 +161,13 @@ void execute(const Tensor& q, const Tensor& query_k, const Tensor& query_v, cons
     validate_context(context, geometry, window, op, execution.device());
     common::operand::shape(context.k.records.byte_offsets, {batch, 1, 1, 1}, op, "K offsets");
     common::operand::shape(context.v.records.byte_offsets, {batch, 1, 1, 1}, op, "V offsets");
-    if (!std::isfinite(scale) || std::abs(scale - kExpectedScale) > 1e-7f) {
+    // The causal (32,2) profile (Glimmer) folds a query multiplier into the softmax scale and
+    // accepts any finite positive scale; every other profile keeps 1/sqrt(128).
+    const bool free_scale = Mode == WindowMode::Causal && geometry.query_heads == 32;
+    if (free_scale) {
+        if (!std::isfinite(scale) || !(scale > 0.0f))
+            throw std::invalid_argument(std::string(op) + ": scale must be finite and positive");
+    } else if (!std::isfinite(scale) || std::abs(scale - kExpectedScale) > 1e-7f) {
         throw std::invalid_argument(std::string(op) + ": scale must be 1/sqrt(128)");
     }
 
