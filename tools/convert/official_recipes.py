@@ -829,6 +829,51 @@ def glm5next_fp4_local(model, recipe, sources):
                 )
 
 
+def glimmer_1_5_nvfp4(model, recipe, sources):
+    """Preserve Muse Glimmer 1.5's published NVFP4/MXFP8 words; BF16 for everything else.
+
+    Native `nvfp4_mul` codes and scales are imported unchanged: text attention, text MLP, the
+    zero-padded output head, Vision `fc1` and the DFlash2 projections. Vision MXFP8 is imported
+    unchanged. Only the text MLP carries the checkpoint's static `input_scale` (`AllowA4`); every
+    other projection is `A16Only`. The token embedding is exact BF16 (see `glimmer.py`).
+    """
+    if model.config["architectures"] != ["MuseGlimmerForCausalLM"]:
+        raise ValueError("glimmer_1_5_nvfp4 requires Glimmer mathematics")
+    recipe.provenance.update(
+        mapping="muse_glimmer_1_5",
+        source_representation="modelopt_mixed_precision_native",
+        token_embedding="bf16_exact_products_with_config_multiplier",
+        output_head="nvfp4_mul_zero_padded_rows",
+        attention_group_order="query_key_gate_value",
+    )
+    for name, parameter in model.parameters.items():
+        format = parameter.source.encoding()
+        if format is None:
+            continue
+        if format not in ("nvfp4_mul", "mxfp8"):
+            raise ValueError(f"{name}: expected a native Glimmer source")
+        policy = (
+            "AllowA4"
+            if format == "nvfp4_mul"
+            and name.startswith("text/layers/")
+            and "/mlp/" in name
+            else "A16Only"
+        )
+        recipe.assign(
+            name, format=format, method=import_encoded, activation_policy=policy
+        )
+    recipe.place("text/*", (0,))
+    if "vision" in model.components:
+        recipe.place("vision/*", (1,))
+    if "dflash2" in model.components:
+        recipe.place("dflash2/*", (2,))
+        layers = model.components["dflash2"]["config"]["num_hidden_layers"]
+        for layer in range(layers):
+            prefix = f"dflash2/layers/{layer}/attention/"
+            for role in ("key", "value"):
+                recipe.share(prefix + "context_" + role, prefix + role)
+
+
 def inkling2(model, recipe, sources):
     """Preserve native Inkling-2 BF16/NVFP4_MUL/MXFP8 representations and layouts."""
     if model.config["architectures"] != ["Inkling2ForCausalLM"]:
@@ -899,6 +944,7 @@ def inkling2(model, recipe, sources):
 
 
 RECIPES = {
+    "glimmer_1_5_nvfp4": glimmer_1_5_nvfp4,
     "glm5next": glm5next,
     "glm5next_fp4_local": glm5next_fp4_local,
     "inkling2": inkling2,
