@@ -7,6 +7,7 @@
 #include "models/common/context/prefix.h"
 #include "models/common/context/work.h"
 #include "models/common/context/recovery_store.h"
+#include "models/glimmer/session/prefill_pacing.h"
 #include "models/glimmer/vision/control.h"
 
 #include <array>
@@ -509,6 +510,9 @@ public:
     };
 
     std::optional<Execution> execution;
+    PrefillPacer prefill_pacer;
+    [[nodiscard]] bool others_decoding(std::uint32_t lane) const noexcept;
+    [[nodiscard]] bool paced_prefill(std::uint32_t lane) const noexcept;
 
     struct Scoring {
         runtime::ExecutionTicket public_ticket;
