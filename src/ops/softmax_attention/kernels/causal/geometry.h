@@ -13,6 +13,8 @@ struct AttentionHeadMapping {
 };
 
 inline constexpr int kCausalHeadDim = 256;
+// Compact global-attention profile. Only the BF16 cache family is instantiated at D128.
+inline constexpr int kCausalCompactHeadDim = 128;
 
 template <int HeadDim, int QueryHeads, int KVHeads>
 struct CausalGeometry : AttentionHeadMapping<QueryHeads, KVHeads> {
@@ -22,4 +24,5 @@ struct CausalGeometry : AttentionHeadMapping<QueryHeads, KVHeads> {
 
 using CausalD256H24Kv4 = CausalGeometry<256, 24, 4>;
 using CausalD256H16Kv2 = CausalGeometry<256, 16, 2>;
+using CausalD128H32Kv2 = CausalGeometry<128, 32, 2>;
 } // namespace ninfer::ops::detail

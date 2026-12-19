@@ -89,7 +89,7 @@ void launch_instance(PagedWriteInstance instance, const WriteArguments& a, Metad
         if constexpr (requires { Metadata::masked; }) {
             if (instance == PagedWriteInstance::BatchRows256) {
                 constexpr int Threads = 128;
-                const auto units      = static_cast<std::int64_t>(a.width) * G::KVHeads * (256 / 8);
+                const auto units = static_cast<std::int64_t>(a.width) * G::KVHeads * (G::kDim / 8);
                 const dim3 grid(common::div_up(units, static_cast<std::int64_t>(Threads)), 1,
                                 a.batch);
                 write_bf16_kernel<G, Metadata, true><<<grid, Threads, 0, stream>>>(
@@ -102,7 +102,7 @@ void launch_instance(PagedWriteInstance instance, const WriteArguments& a, Metad
             (instance != PagedWriteInstance::Copy96 && instance != PagedWriteInstance::Copy128))
             throw std::logic_error("KV write: invalid BF16 instance");
         const int threads = instance == PagedWriteInstance::Copy128 ? 128 : 96;
-        const auto units  = static_cast<std::int64_t>(a.width) * G::KVHeads * (256 / 8);
+        const auto units  = static_cast<std::int64_t>(a.width) * G::KVHeads * (G::kDim / 8);
         const auto blocks     = common::div_up(units, static_cast<std::int64_t>(threads));
         constexpr auto kernel = [] {
             if constexpr (std::is_same_v<Metadata, RaggedMetadata>)
@@ -156,12 +156,20 @@ void storage_dispatch(KvCacheStorage storage, PagedWriteInstance instance, const
 }
 
 template <class Metadata>
-void geometry_dispatch(int heads, KvCacheStorage storage, PagedWriteInstance instance,
-                       const WriteArguments& a, Metadata metadata, cudaStream_t stream) {
-    if (heads == 4)
+void geometry_dispatch(int head_dim, int heads, KvCacheStorage storage,
+                       PagedWriteInstance instance, const WriteArguments& a, Metadata metadata,
+                       cudaStream_t stream) {
+    if (head_dim == 128) {
+        // The compact global-attention profile has only the BF16 K / FP16 V representation.
+        if (heads != 2 || storage != KvCacheStorage::BFloat16)
+            throw std::logic_error("KV write: unsupported D128 paged geometry");
+        launch_instance<KvCacheStorage::BFloat16, Bf16PagedGeometry<128, 2>>(instance, a,
+                                                                              metadata, stream);
+    } else if (heads == 4) {
         storage_dispatch<D256Geometry<4>>(storage, instance, a, metadata, stream);
-    else
+    } else {
         storage_dispatch<D256Geometry<2>>(storage, instance, a, metadata, stream);
+    }
     CUDA_CHECK(cudaGetLastError());
 }
 
@@ -170,7 +178,7 @@ void geometry_dispatch(int heads, KvCacheStorage storage, PagedWriteInstance ins
 void launch_paged_write(PagedWriteInstance instance, const Tensor& k, const Tensor& v,
                         const Tensor& positions, PagedKVLayerView cache, cudaStream_t stream) {
     geometry_dispatch(
-        k.ne[1], cache.storage, instance, arguments(k, v, positions, cache),
+        k.ne[0], k.ne[1], cache.storage, instance, arguments(k, v, positions, cache),
         DirectMetadata{static_cast<const std::int64_t*>(cache.k_pages.records.page_offsets.data)},
         stream);
 }
@@ -185,8 +193,8 @@ void launch_paged_write(PagedWriteInstance instance, const Tensor& k, const Tens
             static_cast<const std::int32_t*>(valid_columns.data),
             static_cast<const std::int32_t*>(table_rows.data),
             cache.k_pages.records.page_offsets.ne[0]};
-        geometry_dispatch(k.ne[1], cache.storage, instance, arguments(k, v, positions, cache),
-                          metadata, stream);
+        geometry_dispatch(k.ne[0], k.ne[1], cache.storage, instance,
+                          arguments(k, v, positions, cache), metadata, stream);
     };
     if (valid_columns.data)
         launch.template operator()<true>();
@@ -209,8 +217,8 @@ void launch_paged_write_ragged(const Tensor& k, const Tensor& v, const Tensor& p
     const auto instance = cache.storage == KvCacheStorage::BFloat16
                               ? PagedWriteInstance::Copy128
                               : PagedWriteInstance::WarpRows256;
-    geometry_dispatch(k.ne[1], cache.storage, instance, arguments(k, v, positions, cache), metadata,
-                      stream);
+    geometry_dispatch(k.ne[0], k.ne[1], cache.storage, instance, arguments(k, v, positions, cache),
+                      metadata, stream);
 }
 
 } // namespace ninfer::ops::detail::kv

@@ -22,13 +22,20 @@ struct CausalSlicePlan {
     std::uint64_t partition;
     int partial_slots;
 
-    CausalSliceGraphWords graph_words(int heads, int width, int batch) const;
+    CausalSliceGraphWords graph_words(int heads, int width, int batch,
+                                      int head_dim = kCausalHeadDim) const;
 };
 
+// D256 profiles: [256,24,4] and [256,16,2] with every cache codec and scale 1/sqrt(256).
+// Compact profile: [128,32,2] with the BF16 cache and a caller-chosen finite positive scale.
 void require_causal_geometry(AttentionHeadGeometry geometry, const char* op);
+void require_causal_storage(AttentionHeadGeometry geometry, KvCacheStorage storage,
+                            const char* op);
+void require_causal_scale(AttentionHeadGeometry geometry, float scale, const char* op);
 int causal_rows_per_launch(int batch, int width);
 void validate_causal_batch_cache(const ConstPagedKVBatchLayerView& cache, std::int32_t kv_heads,
-                                 const char* op, Device device);
+                                 const char* op, Device device,
+                                 std::int32_t head_dim = kCausalHeadDim);
 CausalSlicePlan causal_slice_plan(AttentionHeadGeometry g, KvCacheStorage storage,
                                   ContextBucket bucket, int rows, int width, int sms, bool append);
 

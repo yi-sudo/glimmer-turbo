@@ -23,7 +23,8 @@ struct KVCacheAppendPrefixExecutionEnvelope {
 /**
  * Append every K/V row to single-sequence paged growing-cache storage.
  *
- * k/v are contiguous BF16 [256,4|2,T] and positions is contiguous sequential device I32 [T].
+ * k/v are contiguous BF16 [256,4|2,T] or [128,2,T] and positions is contiguous sequential device
+ * I32 [T]. D128/Hkv2 supports only the BF16 cache mode (BF16 K, FP16 V planes [128,64,2]).
  * Vector codecs and K/V profile composition are defined in ninfer/kv_cache_format.h.
  * BF16 cache mode copies K bit-for-bit and stores V as FP16_RNE(BF16 input). Quantized
  * code and scale groups run along contiguous features: INT8 G64/FP16, FP8 G128/UE8M0,
@@ -51,8 +52,8 @@ void kv_cache_append(const Tensor& k, const Tensor& v, const Tensor& positions,
  * contiguous device I32 [N], and table_rows is contiguous device I32 [S] for S=ragged.num_seqs().
  * Each packed token t in [0,N) belongs to segment s=ragged.token_to_seq[t] and is encoded at
  * logical position positions[t] through page table row table_rows[s]. Supports D=256/Hkv=2|4 with
- * any storage codec defined by single-sequence kv_cache_append, and D=128/Hkv=8 with BF16 K and
- * FP16 V record-local planes [128,64,8]. Every addressed code/value and scale is overwritten, no
+ * any storage codec defined by single-sequence kv_cache_append, and D=128/Hkv=8|2 with BF16 K and
+ * FP16 V record-local planes [128,64,Hkv]. Every addressed code/value and scale is overwritten, no
  * unrelated cache row is read or written, inputs are unchanged, and cache storage does not overlap
  * any input, metadata tensor, or page offset table. The caller guarantees nonnegative materialized
  * logical positions within cache capacity and distinct destination slots across packed tokens.
@@ -80,8 +81,8 @@ void kv_cache_append(const Tensor& k, const Tensor& v, const RaggedSequenceView&
  *
  * k/v are contiguous BF16 [D,Hkv,T,B], positions is contiguous device I32 [T,B], and counts and
  * table_rows are contiguous device I32 [B]. For row b and i in [0,counts[b]), k/v[:, :, i, b]
- * are encoded at logical position positions[i,b] through table row table_rows[b]. D128/Hkv8
- * uses BF16 K and FP16 V record-local planes [128,64,8]. D256/Hkv2|4 uses
+ * are encoded at logical position positions[i,b] through table row table_rows[b]. D128/Hkv8|2
+ * uses BF16 K and FP16 V record-local planes [128,64,Hkv]. D256/Hkv2|4 uses
  * record-local planes and any storage format defined by kv_cache_append, with the same exact codec.
  * No byte belonging only to the rejected physical tail [counts[b],T) is written. A zero count
  * reads no positions, table selectors or K/V for that batch row. Inputs are unchanged, and the Op

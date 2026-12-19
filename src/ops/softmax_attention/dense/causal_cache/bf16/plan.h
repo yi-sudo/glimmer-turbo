@@ -25,4 +25,8 @@ std::size_t bf16_kv_workspace_bytes(int query_heads, int batch, int min_width, i
 
 kv::PagedWriteInstance select_bf16_kv_write(int heads);
 
+// Registered BF16 head mappings: 24->4 and 16->2 at D256, 32->2 at D128.
+int bf16_kv_heads(int query_heads);
+int bf16_kv_head_dim(int query_heads);
+
 } // namespace ninfer::ops::detail

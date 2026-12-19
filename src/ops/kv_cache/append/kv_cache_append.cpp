@@ -18,6 +18,9 @@ namespace {
 constexpr std::int32_t kHeadDim       = 128;
 constexpr std::int32_t kKVHeads       = 8;
 constexpr std::int32_t kFullHeadDim   = 256;
+// Compact global-attention geometry: D128, two KV heads, BF16 K / FP16 V only.
+constexpr std::int32_t kGlobalHeadDim = 128;
+constexpr std::int32_t kGlobalKVHeads = 2;
 constexpr const char* kAppendOp       = "kv_cache_append";
 constexpr const char* kPrefixAppendOp = "kv_cache_append_prefix";
 
@@ -37,15 +40,27 @@ void require_contiguous_nonnull(const Tensor& tensor, const char* op, const char
     }
 }
 
+bool global_geometry(const Tensor& k) {
+    return k.ne[0] == kGlobalHeadDim && k.ne[1] == kGlobalKVHeads;
+}
+
+bool full_geometry(const Tensor& k) {
+    return k.ne[0] == kFullHeadDim && (k.ne[1] == 2 || k.ne[1] == 4);
+}
+
+// Paged record planes for D256 (every codec) and the D128/Hkv2 BF16 profile.
 std::uint32_t validate_full_cache(const PagedKVBatchLayerView& cache, std::int32_t kv_heads,
-                                  Device device, const char* op) {
+                                  Device device, const char* op,
+                                  std::int32_t head_dim = kFullHeadDim) {
     PagedKVStorageLayout layout{};
     try {
-        layout = paged_kv_storage_layout(cache.storage, kFullHeadDim);
+        if (head_dim != kFullHeadDim && cache.storage != KvCacheStorage::BFloat16)
+            throw std::invalid_argument("compact paged cache");
+        layout = paged_kv_storage_layout(cache.storage, head_dim);
     } catch (const std::invalid_argument&) {
         throw std::invalid_argument(std::string(op) + ": invalid cache geometry or storage");
     }
-    if (cache.num_kv_heads != kv_heads || cache.head_dim != kFullHeadDim ||
+    if (cache.num_kv_heads != kv_heads || cache.head_dim != head_dim ||
         cache.k_pages.records.page_tokens != kPagedKVPageSize) {
         throw std::invalid_argument(std::string(op) + ": invalid cache geometry or storage");
     }
@@ -177,19 +192,21 @@ void kv_cache_append(const Tensor& k, const Tensor& v, const Tensor& positions,
         throw std::invalid_argument("kv_cache_append: positions must be I32");
     }
     const std::int32_t kv_heads = k.ne[1];
-    if (kv_heads != 4 && kv_heads != 2) {
+    if (!full_geometry(k) && !global_geometry(k)) {
         throw std::invalid_argument("kv_cache_append: unsupported KV head geometry");
     }
-    const std::int32_t tokens = k.ne[2];
+    const std::int32_t head_dim = k.ne[0];
+    const std::int32_t tokens   = k.ne[2];
     if (tokens <= 0) { throw std::invalid_argument("kv_cache_append: T must be positive"); }
-    require_shape(k, kFullHeadDim, kv_heads, tokens, 1, kAppendOp, "k");
-    require_shape(v, kFullHeadDim, kv_heads, tokens, 1, kAppendOp, "v");
+    require_shape(k, head_dim, kv_heads, tokens, 1, kAppendOp, "k");
+    require_shape(v, head_dim, kv_heads, tokens, 1, kAppendOp, "v");
     require_shape(positions, tokens, 1, 1, 1, kAppendOp, "positions");
     require_contiguous_nonnull(k, kAppendOp, "k", execution.device());
     require_contiguous_nonnull(v, kAppendOp, "v", execution.device());
     require_contiguous_nonnull(positions, kAppendOp, "positions", execution.device());
-    const std::uint32_t capacity = validate_full_cache(single_row_paged_kv_batch_view(cache),
-                                                       kv_heads, execution.device(), kAppendOp);
+    const std::uint32_t capacity =
+        validate_full_cache(single_row_paged_kv_batch_view(cache), kv_heads, execution.device(),
+                            kAppendOp, head_dim);
     if (static_cast<std::uint32_t>(tokens) > capacity) {
         throw std::invalid_argument("kv_cache_append: T exceeds cache capacity");
     }
@@ -202,13 +219,13 @@ void kv_cache_append(const Tensor& k, const Tensor& v, const RaggedSequenceView&
     const auto stream = execution.stream();
     const auto device = execution.device();
     common::operand::ragged_batch(ragged, positions, table_rows, kAppendOp, device);
-    const bool full_geometry    = k.ne[0] == kFullHeadDim && (k.ne[1] == 2 || k.ne[1] == 4);
+    const bool paged_geometry   = full_geometry(k) || global_geometry(k);
     const bool compact_geometry = k.ne[0] == kHeadDim && k.ne[1] == kKVHeads;
-    if (!full_geometry && !compact_geometry) {
+    if (!paged_geometry && !compact_geometry) {
         throw std::invalid_argument("kv_cache_append: unsupported KV head geometry");
     }
-    const std::int32_t head_dim = full_geometry ? kFullHeadDim : kHeadDim;
-    const std::int32_t kv_heads = full_geometry ? k.ne[1] : kKVHeads;
+    const std::int32_t head_dim = k.ne[0];
+    const std::int32_t kv_heads = k.ne[1];
     const std::int32_t tokens   = ragged.total_tokens();
     common::operand::tensor(k, DType::BF16, {head_dim, kv_heads, tokens}, 16, kAppendOp, "k",
                             device);
@@ -218,8 +235,9 @@ void kv_cache_append(const Tensor& k, const Tensor& v, const RaggedSequenceView&
     for (std::int32_t s = 0; s < ragged.num_seqs(); ++s) {
         max_segment = std::max(max_segment, static_cast<std::uint32_t>(ragged.segment_length(s)));
     }
-    if (full_geometry) {
-        const std::uint32_t capacity = validate_full_cache(cache, kv_heads, device, kAppendOp);
+    if (paged_geometry) {
+        const std::uint32_t capacity =
+            validate_full_cache(cache, kv_heads, device, kAppendOp, head_dim);
         if (max_segment > capacity) {
             throw std::invalid_argument("kv_cache_append: segment exceeds cache capacity");
         }
@@ -301,13 +319,13 @@ void kv_cache_append_prefix(const Tensor& k, const Tensor& v, const Tensor& posi
                             const Tensor& counts, const Tensor& table_rows,
                             KVCacheAppendPrefixExecutionEnvelope envelope,
                             PagedKVBatchLayerView cache, CudaExecutionView execution) {
-    const auto stream        = execution.stream();
-    const bool full_geometry = k.ne[0] == kFullHeadDim && (k.ne[1] == 2 || k.ne[1] == 4);
+    const auto stream         = execution.stream();
+    const bool paged_geometry = full_geometry(k) || global_geometry(k);
     validate_inputs(k, v, positions, counts, &table_rows, envelope, execution.device(),
-                    full_geometry ? kFullHeadDim : kHeadDim, full_geometry ? k.ne[1] : kKVHeads);
-    if (full_geometry) {
+                    paged_geometry ? k.ne[0] : kHeadDim, paged_geometry ? k.ne[1] : kKVHeads);
+    if (paged_geometry) {
         const auto capacity =
-            validate_full_cache(cache, k.ne[1], execution.device(), kPrefixAppendOp);
+            validate_full_cache(cache, k.ne[1], execution.device(), kPrefixAppendOp, k.ne[0]);
         if (envelope.max_count > capacity) {
             throw std::invalid_argument("kv_cache_append_prefix: prefix exceeds cache capacity");
         }

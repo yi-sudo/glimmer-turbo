@@ -23,6 +23,16 @@ template <int Heads>
 struct D256Geometry {
     static_assert(Heads == 2 || Heads == 4);
     static constexpr int KVHeads = Heads;
+    static constexpr int kDim    = kHeadDim;
+};
+
+// BF16-only paged geometry with a non-D256 vector. Every warp of the BF16 writers must map to
+// one token, so the (head, 8-feature) units of one token fill whole warps.
+template <int Dim, int Heads>
+struct Bf16PagedGeometry {
+    static_assert(Dim % 8 == 0 && (Dim / 8 * Heads) % 32 == 0);
+    static constexpr int KVHeads = Heads;
+    static constexpr int kDim    = Dim;
 };
 
 struct DirectMetadata {

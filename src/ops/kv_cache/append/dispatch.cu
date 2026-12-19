@@ -71,7 +71,7 @@ void kv_cache_append_dispatch(const Tensor& k, const Tensor& v, const Tensor& po
 void kv_cache_append_dispatch(const Tensor& k, const Tensor& v, const RaggedSequenceView& ragged,
                               const Tensor& positions, const Tensor& table_rows,
                               PagedKVBatchLayerView cache, cudaStream_t stream) {
-    if (cache.head_dim == 256) {
+    if (cache.head_dim == 256 || cache.num_kv_heads == 2) {
         kv::launch_paged_write_ragged(k, v, positions, ragged.token_to_seq, ragged.seq_lengths,
                                       table_rows, cache, 0, stream);
         return;
@@ -128,7 +128,7 @@ void kv_cache_append_prefix_dispatch(const Tensor& k, const Tensor& v, const Ten
         }
         return;
     }
-    if (cache.head_dim == 256) {
+    if (cache.head_dim == 256 || cache.num_kv_heads == 2) {
         kv::launch_paged_write(kv::PagedWriteInstance::BatchRows256, k, v, positions, counts,
                                table_rows, cache, stream);
         return;

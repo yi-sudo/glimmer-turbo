@@ -112,7 +112,7 @@ struct RaggedEnvelope {
 std::int64_t ceil_div(std::int64_t n, std::int64_t d) { return n / d + (n % d > 0); }
 
 std::size_t short_ragged_capacity(RaggedCausalImplementation impl, RaggedEnvelope e, int heads,
-                                  ContextBucket bucket, int sms) {
+                                  int head_dim, ContextBucket bucket, int sms) {
     const std::int64_t visible = context_bucket_tokens(bucket);
     std::size_t maximum        = 0;
     for (int width = 1; width <= detail::kRaggedShortWidth; ++width) {
@@ -141,7 +141,8 @@ std::size_t short_ragged_capacity(RaggedCausalImplementation impl, RaggedEnvelop
             WorkspaceLayoutBuilder layout;
             (void)detail::allocate_causal_segment_map<int>(layout, rows);
             const int splits = impl.short_splits(heads, width, rows, bucket, sms);
-            (void)detail::allocate_causal_short_partials(layout, heads, width, rows, splits);
+            (void)detail::allocate_causal_short_partials(layout, heads, width, rows, splits,
+                                                         head_dim);
             maximum = std::max(maximum, layout.peak_bytes(1));
         }
     }
@@ -316,6 +317,7 @@ std::size_t causal_softmax_attention_ragged_workspace_capacity_bytes(
     int min_tokens, int max_tokens, int min_segments, int max_segments, int sm_count) {
     constexpr const char* op = "causal_softmax_attention ragged workspace";
     detail::require_causal_geometry(geometry, op);
+    detail::require_causal_storage(geometry, storage, op);
     buckets.validate(ContextBucket::K256, op);
     (void)common::operand::ragged_envelope(min_tokens, max_tokens, min_segments, max_segments, op);
     if (sm_count <= 0) throw std::invalid_argument("causal_softmax_attention: invalid SM count");
@@ -341,7 +343,8 @@ std::size_t causal_softmax_attention_ragged_workspace_capacity_bytes(
         const int last_long = std::min<std::int64_t>(visible, max_tokens - min_shorts);
         direct(first_long, last_long);
         maximum = std::max(
-            maximum, short_ragged_capacity(impl, multi, geometry.query_heads, bucket, sm_count));
+            maximum, short_ragged_capacity(impl, multi, geometry.query_heads, geometry.head_dim,
+                                           bucket, sm_count));
         maximum = std::max(
             maximum, tiled_ragged_capacity(impl, multi, geometry.query_heads, bucket, sm_count));
     });
@@ -362,20 +365,21 @@ void causal_softmax_attention(const Tensor& q, const Tensor& k, const Tensor& v,
     const auto device = execution.device();
     operand::ragged_batch(ragged, positions, kv_table_rows, op, device);
     detail::require_causal_geometry(geometry, op);
+    detail::require_causal_storage(geometry, cache.storage, op);
     ContextBucketRange{bucket}.validate(ContextBucket::K256, op);
-    if (!std::isfinite(scale) || std::abs(scale - detail::kCausalExpectedScale) > 1.0e-6f)
-        throw std::invalid_argument("causal_softmax_attention: scale must be 1/sqrt(256)");
+    detail::require_causal_scale(geometry, scale, op);
+    const int head_dim = geometry.head_dim;
 
     const int n = ragged.total_tokens(), segments = ragged.num_seqs();
     const int visible           = context_bucket_tokens(bucket);
     const std::size_t alignment = cache.storage == KvCacheStorage::BFloat16 ? 16 : 2;
-    operand::tensor(q, DType::BF16, {detail::kCausalHeadDim, geometry.query_heads, n}, alignment,
+    operand::tensor(q, DType::BF16, {head_dim, geometry.query_heads, n}, alignment,
                     op, "query", device);
-    operand::tensor(k, DType::BF16, {detail::kCausalHeadDim, geometry.kv_heads, n}, alignment, op,
+    operand::tensor(k, DType::BF16, {head_dim, geometry.kv_heads, n}, alignment, op,
                     "key", device);
-    operand::tensor(v, DType::BF16, {detail::kCausalHeadDim, geometry.kv_heads, n}, alignment, op,
+    operand::tensor(v, DType::BF16, {head_dim, geometry.kv_heads, n}, alignment, op,
                     "value", device);
-    operand::tensor(out, DType::BF16, {detail::kCausalHeadDim, geometry.query_heads, n}, alignment,
+    operand::tensor(out, DType::BF16, {head_dim, geometry.query_heads, n}, alignment,
                     op, "output", device);
     const std::array inputs{operand::range(q, op),
                             operand::range(k, op),
@@ -403,7 +407,8 @@ void causal_softmax_attention(const Tensor& q, const Tensor& k, const Tensor& v,
         if (plan.partial_slots > 0) {
             auto scope = workspace.scope();
             check_scratch({}, detail::allocate_causal_partials(workspace, geometry.query_heads,
-                                                               width, plan.partial_slots, 1));
+                                                               width, plan.partial_slots, 1,
+                                                               head_dim));
         }
     };
     // The native INT8 and FP8 epilogues handle BF16 output at an odd element offset.
@@ -416,7 +421,7 @@ void causal_softmax_attention(const Tensor& q, const Tensor& k, const Tensor& v,
                                  cache, bucket, workspace, out, execution);
         return;
     }
-    detail::validate_causal_batch_cache(cache, geometry.kv_heads, op, device);
+    detail::validate_causal_batch_cache(cache, geometry.kv_heads, op, device, head_dim);
 
     const auto impl           = ragged_implementation(cache.storage);
     constexpr int short_limit = detail::kRaggedShortWidth;
@@ -538,7 +543,7 @@ void causal_softmax_attention(const Tensor& q, const Tensor& k, const Tensor& v,
             const auto segment_map = detail::allocate_causal_segment_map<int>(workspace, p.batch);
             const auto partial     = detail::allocate_causal_short_partials(
                 workspace, p.query_heads, p.width, p.batch,
-                impl.short_splits(p.query_heads, p.width, p.batch, bucket, sms));
+                impl.short_splits(p.query_heads, p.width, p.batch, bucket, sms), head_dim);
             check_scratch(segment_map, partial);
             if (begin == 0 && !fused && !native_long) write(dense_long ? short_limit : 0);
             const detail::CausalShortMetadata metadata{

@@ -14,9 +14,10 @@ MemorySpan allocate_causal_segment_map(Allocator& allocator, int segments) {
 
 template <class Allocator>
 CausalPartialStorage allocate_causal_short_partials(Allocator& allocator, int heads, int width,
-                                                    int segments, int splits) {
+                                                    int segments, int splits,
+                                                    int head_dim = kCausalHeadDim) {
     if (splits == 1) return {};
-    return allocate_causal_partials(allocator, heads, width, splits, segments);
+    return allocate_causal_partials(allocator, heads, width, splits, segments, head_dim);
 }
 
 template <class Allocator>
