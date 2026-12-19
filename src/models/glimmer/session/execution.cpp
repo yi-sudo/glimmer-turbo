@@ -5,6 +5,20 @@
 #include <type_traits>
 
 namespace ninfer::models::glimmer::detail {
+bool SessionImpl::others_decoding(std::uint32_t lane) const noexcept {
+    for (std::uint32_t l = 0; l < requests.size(); ++l)
+        if (l != lane && requests[l].lifecycle == Lifecycle::Active) return true;
+    return false;
+}
+
+bool SessionImpl::paced_prefill(std::uint32_t lane) const noexcept {
+    const auto& request = requests[lane];
+    return request.prefill && prefill_pacer.enabled() &&
+           prefill_pacer.paces(request.prefill->base, request.prefill->prompt_tokens,
+                               prefill_chunk) &&
+           others_decoding(lane);
+}
+
 std::optional<runtime::ExecutionTicket>
 SessionImpl::submit_execution(Execution&& pending, runtime::ExecutionReservation reservation,
                               Work&& work) {
@@ -34,7 +48,7 @@ runtime::PrefillCandidateInfo SessionImpl::prefill_candidate(SequenceHandle hand
         throw std::logic_error("prefill candidate is outside prefill");
     const auto begin  = state.continuation.metadata.execution_frontier;
     const auto prompt = request.prefill->prompt_tokens;
-    const auto end    = window_end(state, request, begin, prompt, vision_window);
+    auto end          = window_end(state, request, begin, prompt, vision_window);
     const bool capture =
         request.capture_reservation && request.capture_reservation->frontier == begin;
     const auto* active_window = vision_window.current();
@@ -46,6 +60,12 @@ runtime::PrefillCandidateInfo SessionImpl::prefill_candidate(SequenceHandle hand
          std::ranges::any_of(request.base->vision->units, [&](const models::vision::Unit& unit) {
              return unit.token_begin < end && begin < unit.end();
          }));
+    // Text-only windows are paced while other sequences decode; see PrefillPacer.
+    if (end > begin && !exclusive && paced_prefill(l)) {
+        end = prefill_pacer.waiting(PrefillPacer::Clock::now())
+                  ? begin
+                  : std::min(end, begin + prefill_pacer.limit(begin, prefill_chunk));
+    }
     return {.remaining_tokens  = prompt - begin,
             .unit_max_tokens   = end - begin,
             .exclusive         = exclusive,
@@ -135,6 +155,12 @@ SessionImpl::start_prefill(std::span<const SequenceHandle> members,
                 {request.sampling_host, sample && grants[b].constrained, sample});
         }
         if (forward.sample == SamplePurpose::None) forward.sampling.clear();
+        std::uint32_t tokens = 0;
+        for (const auto columns : pending.columns) tokens += columns;
+        bool paced = false;
+        for (const auto member : members) paced = paced || paced_prefill(lane(member));
+        prefill_pacer.submitted(tokens, pending.bases.front().metadata.execution_frontier, paced,
+                                PrefillPacer::Clock::now());
         return submit_execution(std::move(pending), std::move(*reservation),
                                 Work{.operation = std::move(forward)});
     } catch (const std::exception& error) {
@@ -307,6 +333,8 @@ std::optional<SessionEvent> SessionImpl::poll() {
                 [&](auto&& value) {
                     using T = std::remove_cvref_t<decltype(value)>;
                     if constexpr (std::is_same_v<T, runtime::ResultReady<ExecutionTypes>>) {
+                        if (execution && execution->kind == OperationKind::Prefill)
+                            prefill_pacer.completed(PrefillPacer::Clock::now());
                         receive_result(std::move(value));
                     } else if constexpr (std::is_same_v<T, runtime::DeviceRetired>) {
                         retire(value);
