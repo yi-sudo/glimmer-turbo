@@ -757,6 +757,18 @@ int main(int argc, char** argv) {
            true},
           "graph");
     batch({"graph T16 B1 dense", 16, {{100}, {3000}, {10000}}, {}, {K2, K8, K16}, true}, "graph");
+    // Long contexts above 256k (compact profile admits K512 and M1).
+    const auto K256 = ContextBucket::K256, K512 = ContextBucket::K512, M1 = ContextBucket::M1;
+    batch({"decode T1 B1 ctx300000 K512", 1, {{300000}}, {}, {K512}}, "long");
+    batch({"decode T1 B2 ctx{600000,70000} M1", 1, {{600000, 70000}}, {}, {M1}}, "long");
+    batch({"verify T16 B2 ctx{410000,5} K512", 16, {{410000, 5}}, {}, {K512}}, "long");
+    batch({"graph T1 B2 K256->K512->M1",
+           1,
+           {{200000, 50}, {400000, 260000}, {700000, 100}},
+           {},
+           {K256, K512, M1},
+           true},
+          "long");
 
     // Prefill: single request (batched overload via one ragged segment) and ragged batches.
     const auto ragged = [&](RaggedCase c) {
@@ -772,6 +784,8 @@ int main(int argc, char** argv) {
     ragged({"ragged one-long + shorts", {1000, 3, 9}, {500, 0, 77}});
     ragged({"ragged shorts only", {16, 1, 7, 12}, {0, 3000, 64, 1}});
     ragged({"ragged 4x512 chunk", {512, 512, 512, 512}, {0, 1024, 200, 3000}});
+    ragged({"prefill single 1024 hist400000", {1024}, {400000}});
+    ragged({"ragged long-history + shorts", {512, 16, 3}, {500000, 100, 300000}});
 
     suite.add("cached T1", [] { return run_cached(1, 3000, 21); },
               {{"suite", "attention"}, {"policy", "cached"}});

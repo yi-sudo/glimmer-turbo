@@ -318,7 +318,7 @@ std::size_t causal_softmax_attention_ragged_workspace_capacity_bytes(
     constexpr const char* op = "causal_softmax_attention ragged workspace";
     detail::require_causal_geometry(geometry, op);
     detail::require_causal_storage(geometry, storage, op);
-    buckets.validate(ContextBucket::K256, op);
+    buckets.validate(detail::causal_max_bucket(geometry), op);
     (void)common::operand::ragged_envelope(min_tokens, max_tokens, min_segments, max_segments, op);
     if (sm_count <= 0) throw std::invalid_argument("causal_softmax_attention: invalid SM count");
 
@@ -366,7 +366,7 @@ void causal_softmax_attention(const Tensor& q, const Tensor& k, const Tensor& v,
     operand::ragged_batch(ragged, positions, kv_table_rows, op, device);
     detail::require_causal_geometry(geometry, op);
     detail::require_causal_storage(geometry, cache.storage, op);
-    ContextBucketRange{bucket}.validate(ContextBucket::K256, op);
+    ContextBucketRange{bucket}.validate(detail::causal_max_bucket(geometry), op);
     detail::require_causal_scale(geometry, scale, op);
     const int head_dim = geometry.head_dim;
 

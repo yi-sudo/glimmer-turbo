@@ -64,9 +64,9 @@ quantized_slice_plan(const Plan& plan, int kv_heads, bool append, bool tiled_par
     return {int(plan.family), plan.query_tile, visible, writer, partition, slots};
 }
 
-void require_causal_extent(ContextBucket bucket, int batch, int width, bool masked,
-                           const char* op) {
-    ContextBucketRange{bucket}.validate(ContextBucket::K256, op);
+void require_causal_extent(AttentionHeadGeometry geometry, ContextBucket bucket, int batch,
+                           int width, bool masked, const char* op) {
+    ContextBucketRange{bucket}.validate(detail::causal_max_bucket(geometry), op);
     if (width <= 0 || batch <= 0 || (batch > 1 && width > detail::kCausalMaximumVerify)) {
         throw std::invalid_argument(std::string(op) + ": unsupported B/W domain");
     }
@@ -91,7 +91,7 @@ void validate_attention_tensors(const Tensor& q, const Tensor& positions, const 
     const std::int32_t q_heads  = geometry.query_heads;
     const std::int32_t kv_heads = geometry.kv_heads;
     const std::int32_t tokens   = q.ne[2];
-    require_causal_extent(bucket, 1, tokens, false, op);
+    require_causal_extent(geometry, bucket, 1, tokens, false, op);
     common::operand::shape(q, {head_dim, q_heads, tokens, 1}, op, "q");
     common::operand::shape(positions, {tokens, 1, 1, 1}, op, "positions");
     common::operand::shape(out, {head_dim, q_heads, tokens, 1}, op, "out");
@@ -126,7 +126,7 @@ void validate_batched_attention_tensors(const Tensor& q, const Tensor& positions
     const std::int32_t kv_heads = geometry.kv_heads;
     const std::int32_t width    = q.ne[2];
     const std::int32_t batch    = q.ne[3];
-    require_causal_extent(bucket, batch, width, masked, op);
+    require_causal_extent(geometry, bucket, batch, width, masked, op);
     common::operand::shape(q, {head_dim, q_heads, width, batch}, op, "q");
     common::operand::shape(positions, {width, batch, 1, 1}, op, "positions");
     if (masked) { common::operand::shape(valid_columns, {batch, 1, 1, 1}, op, "valid columns"); }
@@ -178,6 +178,10 @@ void require_causal_storage(AttentionHeadGeometry geometry, KvCacheStorage stora
         throw std::invalid_argument(std::string(op) +
                                     ": the D128 profile requires the BF16 KV cache");
     }
+}
+
+ContextBucket causal_max_bucket(AttentionHeadGeometry geometry) {
+    return compact_geometry(geometry) ? ContextBucket::M1 : ContextBucket::K256;
 }
 
 void require_causal_scale(AttentionHeadGeometry geometry, float scale, const char* op) {
@@ -291,7 +295,7 @@ OpGraphProfile causal_softmax_attention_graph_profile(AttentionHeadGeometry geom
     constexpr const char* op = "causal_softmax_attention graph";
     detail::require_causal_geometry(geometry, op);
     detail::require_causal_storage(geometry, cache_storage, op);
-    require_causal_extent(bucket, batch_size, tokens, masked, op);
+    require_causal_extent(geometry, bucket, batch_size, tokens, masked, op);
     if (multiprocessor_count <= 0 || (!append && (batch_size != 1 || masked))) {
         throw std::invalid_argument("causal_softmax_attention graph: invalid profile");
     }
@@ -329,7 +333,7 @@ std::size_t causal_softmax_attention_workspace_capacity_bytes(
     std::int32_t multiprocessor_count) {
     detail::require_causal_geometry(geometry, "causal_softmax_attention workspace");
     detail::require_causal_storage(geometry, cache_storage, "causal_softmax_attention workspace");
-    buckets.validate(ContextBucket::K256, "causal_softmax_attention workspace");
+    buckets.validate(detail::causal_max_bucket(geometry), "causal_softmax_attention workspace");
     const std::int32_t q_heads = geometry.query_heads;
     (void)paged_kv_storage_layout(cache_storage, geometry.head_dim);
     if (multiprocessor_count <= 0 || batch_size <= 0 || min_width <= 0 || max_width < min_width ||
