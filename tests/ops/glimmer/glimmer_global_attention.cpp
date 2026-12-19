@@ -770,6 +770,24 @@ int main(int argc, char** argv) {
            true},
           "long");
 
+    // Single-row prefill widths >= 512 take the compact Prefill256 route (split KV slices merged
+    // from FP32 partials when the plan asks for them); graph capture patches across buckets whose
+    // slice counts differ.
+    const auto K32 = ContextBucket::K32, K128 = ContextBucket::K128;
+    batch({"prefill T512 B1 ctx3000", 512, {{3000}}, {}, {K8}}, "prefill");
+    batch({"prefill T1024 B1 ctx0", 1024, {{0}}, {}, {K2}}, "prefill");
+    batch({"prefill T1024 B1 ctx20000 K32", 1024, {{20000}}, {}, {K32}}, "prefill");
+    batch({"prefill T700 B1 masked valid{450}", 700, {{5000}}, {{450}}, {K8}}, "prefill");
+    batch({"prefill T1024 B1 sharp scale=0.34", 1024, {{9000}}, {}, {K16}, false, {1.7f, 0.34f}},
+          "prefill");
+    batch({"graph T768 B1 prefill K2->K32->K128",
+           768,
+           {{100}, {20000}, {60000}},
+           {},
+           {K2, K32, K128},
+           true},
+          "graph");
+
     // Prefill: single request (batched overload via one ragged segment) and ragged batches.
     const auto ragged = [&](RaggedCase c) {
         const auto id = c.name;

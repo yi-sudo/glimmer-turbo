@@ -40,6 +40,23 @@ struct Bf16KvTiledMmaSchedule {
     static constexpr int kMinBlocks = MinBlocks;
 };
 
+// Compact-profile (D128) prefill: Warps x WarpRows query rows per CTA, a Stages-deep ring of
+// KeyRows-row K/V tiles (see prefill_d128.cuh).
+template <int Warps, int WarpRows, int KeyRows, int Stages>
+struct Bf16KvPrefillSchedule {
+    static_assert(Warps == 4 || Warps == 8);
+    static_assert(WarpRows == 16 || WarpRows == 32);
+    static_assert(KeyRows == 32 || KeyRows == 64);
+    static_assert(Stages >= 2 && Stages <= 4);
+    static constexpr int kWarps     = Warps;
+    static constexpr int kWarpRows  = WarpRows;
+    static constexpr int kMTiles    = WarpRows / 16;
+    static constexpr int kQueryRows = Warps * WarpRows;
+    static constexpr int kKeyRows   = KeyRows;
+    static constexpr int kStages    = Stages;
+    static constexpr int kThreads   = Warps * 32;
+};
+
 template <int DChunk, int Threads = 256>
 struct Bf16KvMergeSchedule {
     static_assert(Threads == 128 || Threads == 256);

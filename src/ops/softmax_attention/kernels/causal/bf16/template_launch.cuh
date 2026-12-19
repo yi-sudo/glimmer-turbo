@@ -9,6 +9,7 @@
 #include "ops/softmax_attention/kernels/causal/bf16/grouped_mma.cuh"
 #include "ops/softmax_attention/kernels/causal/bf16/tiled_mma.cuh"
 #include "ops/softmax_attention/kernels/causal/bf16/merge.cuh"
+#include "ops/softmax_attention/kernels/causal/bf16/prefill_d128.cuh"
 #include "ops/softmax_attention/kernels/causal/merge.cuh"
 #include <stdexcept>
 
@@ -125,6 +126,53 @@ void launch_bf16_kv_tiled_mma(const CausalAttentionOperands& p, Bf16KvReadView c
     if constexpr (Packed) {
         launch(ragged...);
     } else if (!cache.table_rows) {
+        launch(kv::DirectMetadata{cache.tables});
+    } else if (cache.valid_columns) {
+        launch(kv::BatchMetadata<true>{cache.tables, cache.valid_columns, cache.table_rows,
+                                       cache.table_stride});
+    } else {
+        launch(
+            kv::BatchMetadata<false>{cache.tables, nullptr, cache.table_rows, cache.table_stride});
+    }
+}
+
+// Compact-profile prefill (single row). splits > 1 slices every query tile's key range and merges
+// the FP32 partials in a second launch.
+template <class Geometry, class Schedule>
+void launch_bf16_kv_prefill(const CausalAttentionOperands& p, Bf16KvReadView cache, int splits,
+                            CausalPartialView partials, cudaStream_t stream) {
+    validate_bf16_kv_operands<Geometry>(p, cache);
+    if (p.batch != 1 || splits < 1 || splits > 65535 ||
+        (splits > 1 && (!partials.acc || !partials.maximum || !partials.sum)))
+        throw std::invalid_argument("BF16 prefill attention: invalid row count or partials");
+    const int tiles   = common::div_up(p.width, Schedule::kQueryRows);
+    const auto launch = [&]<class Metadata>(Metadata metadata) {
+        const auto run = [&]<bool Split>() {
+            constexpr auto kernel =
+                bf16_kv_prefill_mma_kernel<Geometry, Schedule, Metadata, Split>;
+            const int bytes =
+                common::prepare_shared<bf16_kv_prefill_shared_bytes<Geometry, Schedule>, kernel,
+                                       true>();
+            kernel<<<dim3(Geometry::QHeads, tiles, splits), Schedule::kThreads, bytes, stream>>>(
+                p.q, cache.keys, cache.values, metadata, p.positions, p.scale, p.out, p.width,
+                partials);
+            CUDA_CHECK(cudaGetLastError());
+        };
+        if (splits == 1) {
+            run.template operator()<false>();
+            // Same node count with and without a merge, so graphs can be patched across buckets.
+            causal_merge_idle_kernel<<<1, 1, 0, stream>>>();
+            CUDA_CHECK(cudaGetLastError());
+            return;
+        }
+        run.template operator()<true>();
+        bf16_kv_prefill_merge_kernel<Geometry, Schedule, Metadata>
+            <<<common::div_up(p.width * Geometry::QHeads, 4), 128, 0, stream>>>(
+                partials.acc, partials.maximum, partials.sum, metadata, p.positions, p.width,
+                splits, p.out);
+        CUDA_CHECK(cudaGetLastError());
+    };
+    if (!cache.table_rows) {
         launch(kv::DirectMetadata{cache.tables});
     } else if (cache.valid_columns) {
         launch(kv::BatchMetadata<true>{cache.tables, cache.valid_columns, cache.table_rows,
