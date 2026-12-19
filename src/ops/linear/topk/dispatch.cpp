@@ -14,11 +14,19 @@ LinearTopKProfile select_linear_topk_profile(QType qtype, std::int32_t head_rows
         if (head_rows == kLinearTopKMappedRows && qtype == QType::Q4_G64_FP16)
             return LinearTopKProfile::Q4Mapped;
     }
+    if (input_rows == kLinearTopKGlimmerHidden && head_rows == kLinearTopKGlimmerRows &&
+        qtype == QType::NVFP4)
+        return LinearTopKProfile::Nvfp4Glimmer;
     if (input_rows == 2048 && head_rows == kLinearTopKFullRows) {
         if (qtype == QType::FP8_E4M3FN_ROW_BF16) return LinearTopKProfile::Fp8Full2048;
         if (qtype == QType::Q4_G64_FP16) return LinearTopKProfile::Q4Full2048;
     }
     throw std::invalid_argument("linear_topk: unsupported head profile");
+}
+
+std::int32_t linear_topk_valid_rows(LinearTopKProfile profile) {
+    return profile == LinearTopKProfile::Nvfp4Glimmer ? kLinearTopKGlimmerValidRows
+                                                      : kLinearTopKFullValidRows;
 }
 
 int linear_topk_large_threshold(LinearTopKProfile profile) {
@@ -61,6 +69,8 @@ LinearTopKPlan select_linear_topk(LinearTopKProfile profile, int columns) {
 #endif
         if (columns > 128) return select_topk_fp8_n248320_k2048_large();
         return select_topk_fp8_n248320_k2048_mma(columns);
+    case LinearTopKProfile::Nvfp4Glimmer:
+        return select_topk_nvfp4_n202112_k6656(columns);
     case LinearTopKProfile::Q4Full2048:
         if (columns <= 16) return select_topk_q4_n248320_k2048_sliced(columns);
 #if NINFER_TARGET_SPARK
