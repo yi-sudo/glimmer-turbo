@@ -8,6 +8,7 @@
 #include <cuda_bf16.h>
 #include <cstdint>
 #include "ops/linear/kernels/nvfp4/nvfp4_instances.cuh"
+#include "ops/linear/projection/nvfp4/glimmer/a16_split_routes.cuh"
 
 namespace ninfer::ops::detail::linear_split::nvfp4_n6144_k6656 {
 namespace {
@@ -71,27 +72,21 @@ void launch_a16(const Tensor& x, const Weight& weight, std::span<const Tensor> o
             p, output, epilogue, stream);
         return;
     }
-    if (tokens <= 24) {
-        launch_nvfp4_a16_sliced_k_mma<Nvfp4ScheduleInstance<Nvfp4SlicedInstance<32, 4, 1>, 6656>>(
-            p, output, epilogue, stream);
-        return;
-    }
-    if (tokens <= 32) {
-        launch_nvfp4_a16_mma<
-            Nvfp4ScheduleInstance<Nvfp4A16MmaSchedule<32, 32, 128, 16, 16, 2, 2>, 6656>>(
-            p, output, epilogue, stream);
-        return;
-    }
-    if (tokens <= 64) {
-        launch_nvfp4_a16_mma<
-            Nvfp4ScheduleInstance<Nvfp4A16MmaSchedule<32, 64, 128, 16, 16, 1, 3>, 6656>>(
-            p, output, epilogue, stream);
-        return;
-    }
-    if (tokens <= 128) {
-        launch_nvfp4_a16_mma<
-            Nvfp4ScheduleInstance<Nvfp4A16MmaSchedule<64, 64, 64, 32, 16, 2, 2>, 6656>>(
-            p, output, epilogue, stream);
+    if (tokens <= 256) {
+        // Batched drafting: the split-K MMA (17..256 columns).
+        using namespace glimmer_a16;
+        const auto split = [&]<class Schedule>() {
+            launch_nvfp4_a16_split_mma<Nvfp4ScheduleInstance<Schedule, 6656>>(p, output, epilogue,
+                                                                             stream);
+        };
+        if (tokens <= 32)
+            split.template operator()<R128T32<2>>();
+        else if (tokens <= 64)
+            split.template operator()<R128T64<2>>();
+        else if (tokens <= 128)
+            split.template operator()<R128T128<2>>();
+        else
+            split.template operator()<R128T128<1>>();
         return;
     }
     {

@@ -35,3 +35,14 @@ target_link_libraries(glimmer_drafter_linear_topk PRIVATE ninfer_ops ninfer_op_t
 # M2-batch: concurrency and ragged sliding prefill.
 glimmer_linear(glimmer_linear_row_independence ${_g}/glimmer_linear_row_independence.cpp)
 ninfer_add_op_test(glimmer_sliding_prefill SOURCES ${_g}/glimmer_sliding_prefill.cpp LIBRARIES ninfer_ops)
+
+# K4: W4A16 split-K MMA routes at batched-decode / DFlash-2 verification token extents.
+glimmer_linear(glimmer_linear_mid_tokens ${_g}/glimmer_linear_mid_tokens.cpp
+  ${_l}/projection/runner.cpp ${_l}/projection/output_scan.cu)
+glimmer_linear(glimmer_linear_row_independence_mid ${_g}/glimmer_linear_row_independence_mid.cpp)
+glimmer_linear(glimmer_drafter_linear_split_mid ${_g}/drafter_linear_split_mid.cpp ${_l}/split/runner.cpp)
+glimmer_linear(glimmer_drafter_linear_swiglu_mid ${_g}/drafter_linear_swiglu_mid.cpp ${_l}/swiglu/runner.cpp)
+add_executable(glimmer_drafter_linear_topk_mid ${_g}/drafter_linear_topk_mid.cpp)
+ninfer_test_includes(glimmer_drafter_linear_topk_mid)
+ninfer_op_oracle_options(glimmer_drafter_linear_topk_mid)
+target_link_libraries(glimmer_drafter_linear_topk_mid PRIVATE ninfer_ops ninfer_op_test_support)

@@ -9,6 +9,7 @@
 #include "ops/linear/swiglu/paired_output.cuh"
 #include "ops/linear/swiglu/token_major_mma_epilogue.cuh"
 #include "ops/linear/swiglu/row_major_mma_epilogue.cuh"
+#include "ops/linear/projection/nvfp4/glimmer/a16_split_routes.cuh"
 
 namespace ninfer::ops::detail {
 namespace {
@@ -47,7 +48,66 @@ void launch_a16_mma(const Nvfp4A16Operands& p, LinearBf16Output output, cudaStre
                             SwiGluRowMajorMmaRows<S>{});
 }
 
+// Split-K MMA rows: each warp's 16-row MMA groups alternate gate / up for the same 16 output
+// rows, so one thread holds both operands of every SwiGLU product.
+template <class Schedule>
+struct SwiGluInterleavedRows {
+    static constexpr bool kPaired     = true;
+    static constexpr bool kContiguous = false;
+    static_assert(Schedule::kMmaRows % 2 == 0);
+
+    __device__ __forceinline__ int weight_row(int row0, int local_row, int rows) const {
+        const int group = local_row >> 4;
+        return row0 + (group >> 1) * 16 + (local_row & 15) + ((group & 1) ? rows / 2 : 0);
+    }
+};
+
+struct SwiGluInterleavedEpilogue {
+    template <class Cfg, bool Full, class Output>
+    __device__ __forceinline__ void finish_tile(Output output, unsigned char*,
+                                                float (&acc)[Cfg::kMmaRows][Cfg::kMmaTokens][4],
+                                                int m0, int n0, int m, int n) const {
+        constexpr int MT = Cfg::kMmaRows, NT = Cfg::kMmaTokens;
+        const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+        const int wm = warp / Cfg::kWarpsTokens, wn = warp % Cfg::kWarpsTokens;
+        const int gid = lane >> 2, lid = lane & 3;
+#pragma unroll
+        for (int mi = 0; mi < MT; mi += 2) {
+            const int r0 = m0 + (wm * MT + mi) / 2 * 16 + gid;
+            const int r1 = r0 + 8;
+#pragma unroll
+            for (int ni = 0; ni < NT; ++ni) {
+                const int c0          = n0 + wn * Cfg::kWarpTokens + ni * 8 + 2 * lid;
+                const int c1          = c0 + 1;
+                const float* gate_acc = acc[mi][ni];
+                const float* up_acc   = acc[mi + 1][ni];
+                if (Full || (r0 < m / 2 && c0 < n))
+                    output.store(r0, c0, common::silu(gate_acc[0]) * up_acc[0]);
+                if (Full || (r0 < m / 2 && c1 < n))
+                    output.store(r0, c1, common::silu(gate_acc[1]) * up_acc[1]);
+                if (Full || (r1 < m / 2 && c0 < n))
+                    output.store(r1, c0, common::silu(gate_acc[2]) * up_acc[2]);
+                if (Full || (r1 < m / 2 && c1 < n))
+                    output.store(r1, c1, common::silu(gate_acc[3]) * up_acc[3]);
+            }
+        }
+    }
+};
+
+template <class Schedule>
+void launch_a16_split(const Nvfp4A16Operands& p, LinearBf16Output output, cudaStream_t stream) {
+    using S = Nvfp4ScheduleInstance<Schedule, 6656>;
+    launch_nvfp4_a16_split_mma<S>(p, output, SwiGluInterleavedEpilogue{}, stream,
+                                  SwiGluInterleavedRows<S>{});
+}
+
 void launch_large_a16(const Nvfp4A16Operands& p, LinearBf16Output output, cudaStream_t stream) {
+    {
+        using namespace glimmer_a16;
+        if (p.tokens <= 32) return launch_a16_split<R128T32<4>>(p, output, stream);
+        if (p.tokens <= 64) return launch_a16_split<R128T64<1>>(p, output, stream);
+        if (p.tokens <= 256) return launch_a16_split<R128T128<1>>(p, output, stream);
+    }
     if (p.tokens <= 32)
         launch_a16_mma<Nvfp4A16MmaSchedule<64, 32, 128, 32, 16, 1, 3>>(p, output, stream);
     else if (p.tokens <= 64 || (p.tokens > 112 && p.tokens <= 128))
