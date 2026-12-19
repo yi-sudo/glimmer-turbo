@@ -1,4 +1,4 @@
-// Glimmer text/DFlash-2 config parsing and architecture routing.
+// Glimmer text/DFlash-2/vision config parsing and architecture routing.
 // The configuration mirrors Meta "Muse Glimmer 1.5 30B" (text_config) and its DFlash-2 drafter
 // (assistant_config.json), written in the form of notes/artifact-contract.md.
 #include "artifact/fixture.h"
@@ -160,13 +160,67 @@ void dflash2_branch() {
             "mask token outside the unpadded vocabulary was accepted");
 }
 
+// The vision companion config as the v2 converter writes it (notes/vision-contract.md).
+Json vision_config() {
+    Json layers = Json::array();
+    for (int i = 0; i < 50; ++i)
+        layers.push_back(i % 4 == 3 || i == 49 ? "full_attention" : "window_attention");
+    return {{"num_hidden_layers", 50},
+            {"hidden_size", 1536},
+            {"num_attention_heads", 16},
+            {"intermediate_size", 8960},
+            {"patch_size", 14},
+            {"patch_temporal", 2},
+            {"merge_size", 2},
+            {"pos_emb_height", 32},
+            {"pos_emb_width", 32},
+            {"window_size_pixels", 448},
+            {"projector_hidden_size", 4096},
+            {"out_hidden_size", 6144},
+            {"output_width", 6656},
+            {"layer_norm_eps", 1e-5},
+            {"rope_parameters", {{"rope_theta", 10000.0}, {"rope_type", "axial"}}},
+            {"layer_types", layers},
+            {"merger_input_order", "token_major"},
+            {"use_ij_pos_encoding", true},
+            {"video_compression_ratio", 4}};
+}
+
+void vision_branch() {
+    ConfigFixture fixture;
+    fixture.file.root["components"]["vision"] = {{"config", vision_config()}};
+    const auto config = fixture.parse({.vision = true});
+    require(config.vision.has_value(), "vision config was not parsed");
+    const auto& v = *config.vision;
+    std::uint32_t full = 0;
+    for (const bool f : v.full_layer) full += f;
+    require(v.depth == 50 && v.hidden == 1536 && v.head_dim == 96 && v.text_hidden == 6656 &&
+                v.merge_width() == 6144 && v.patch_width() == 1176 && v.window_patches == 32 &&
+                v.use_ij_pos_encoding && full == 13 && v.output_norm_epsilon == 1e-5F,
+            "vision geometry mismatch");
+    require(!fixture.parse().vision, "vision was parsed although not requested");
+    const auto saved = fixture.file.root;
+    fixture.file.root["components"]["vision"]["config"]["output_width"] = 4096;
+    rejects([&] { (void)fixture.parse({.vision = true}); },
+            "vision output_width different from the text hidden_size was accepted");
+    fixture.file.root = saved;
+    fixture.file.root["components"]["vision"]["config"]["merger_input_order"] = "channel_major";
+    rejects([&] { (void)fixture.parse({.vision = true}); },
+            "channel-major merger columns were accepted");
+    fixture.file.root = saved;
+    fixture.file.root["components"]["vision"]["config"].erase("use_ij_pos_encoding");
+    rejects([&] { (void)fixture.parse({.vision = true}); },
+            "missing use_ij_pos_encoding was accepted");
+}
+
 void rejections() {
     ConfigFixture fixture;
     rejects([&] { (void)fixture.parse({.speculative = SpeculativeBackend::Mtp}); },
             "MTP was accepted");
     rejects([&] { (void)fixture.parse({.speculative = SpeculativeBackend::DSpark}); },
             "DSpark was accepted");
-    rejects([&] { (void)fixture.parse({.vision = true}); }, "vision was accepted");
+    rejects([&] { (void)fixture.parse({.vision = true}); },
+            "vision without a vision component was accepted");
     fixture.expect_rejected([](Json& c) { c["vocab_size"] = 202048; },
                             "head rows that are not a multiple of 128 were accepted");
     fixture.expect_rejected([](Json& c) { c["unpadded_vocab_size"] = 202113; },
@@ -206,9 +260,10 @@ int main() {
     try {
         geometry_and_layers();
         dflash2_branch();
+        vision_branch();
         rejections();
         registry();
-        std::cout << "glimmer config, DFlash2 and registry checks passed\n";
+        std::cout << "glimmer config, DFlash2, vision and registry checks passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
