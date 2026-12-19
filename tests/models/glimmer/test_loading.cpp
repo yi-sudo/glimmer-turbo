@@ -132,15 +132,19 @@ struct ModelFixture {
             }
             vocab[token] = byte;
         }
-        Json added                = Json::array();
-        Json decoder              = Json::object();
-        const std::array specials = {"<|endoftext|>",  "<|im_start|>",  "<|im_end|>",
-                                     "<think>",        "</think>",      "<|vision_start|>",
-                                     "<|vision_end|>", "<|image_pad|>", "<|video_pad|>"};
+        Json added   = Json::array();
+        Json decoder = Json::object();
+        // The Glimmer frontend validates the framing tokens at load; "assistant" is an ordinary
+        // (non-special) token in the real vocabulary.
+        const std::array specials = {"<|start|>",       "<|message|>",     "<|eom|>",
+                                     "<|eot|>",         "<|end_of_text|>", "assistant",
+                                     "<|patch|>",       "<|video|>",       "<|image_start|>",
+                                     "<|image_end|>",   "<|vid_start|>",   "<|vid_end|>",
+                                     "<|vid_frame_separator|>"};
         for (std::size_t i = 0; i < specials.size(); ++i) {
             auto token = added_token(static_cast<int>(256 + i), specials[i]);
-            if (i == 3 || i == 4) token["special"] = false;
-            if (i < 8) { added.push_back(token); }
+            if (i == 5) token["special"] = false;
+            added.push_back(token);
             decoder[std::to_string(256 + i)] = token;
         }
         resource(
@@ -155,7 +159,7 @@ struct ModelFixture {
                 {"added_tokens", added}}
                 .dump());
         resource("tokenizer_config.json", Json{{"added_tokens_decoder", decoder}}.dump());
-        resource("generation_config.json", Json{{"eos_token_id", {256, 258}}}.dump());
+        resource("generation_config.json", Json{{"eos_token_id", {259, 260}}}.dump());
         resource("chat_template.jinja", "a user-provided template, preserved as data");
         file.root["files"] =
             Json::array({{{"path", nullptr}, {"payload_bytes", file.payload.size()}}});
@@ -187,7 +191,7 @@ void binds_and_resolves() {
                 definition->parameter(attention.key).shape[0] == kKV &&
                 definition->parameter(attention.query_norm).shape[0] == kHeadDim,
             "attention shapes mismatch");
-    require(definition->resources().text.public_token_count == 265, "tokenizer domain mismatch");
+    require(definition->resources().text.public_token_count == 269, "tokenizer domain mismatch");
     artifact::Reader reader(fixture.file.entry);
     const auto resolved = gl::resolve_load(reader, definition, Device::cuda(0));
     require(resolved.materialization().device_capacity_bytes > 0, "empty materialization plan");
