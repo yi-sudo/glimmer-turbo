@@ -6,6 +6,7 @@
 #include "ops/embedding/kernel.cuh"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
@@ -389,6 +390,37 @@ void embedding(const Tensor& ids, const Weight& table, Tensor& out, CudaExecutio
     default:
         throw std::invalid_argument("embedding: unsupported table qtype");
     }
+    CUDA_CHECK(cudaGetLastError());
+}
+
+void embedding_scaled(const Tensor& ids, const Weight& table, float scale, Tensor& out,
+                      CudaExecutionView execution) {
+    if (ids.device != execution.device() || table.device != execution.device() ||
+        out.device != execution.device()) {
+        throw std::invalid_argument("embedding_scaled: operands must belong to the execution device");
+    }
+    if (ids.dtype != DType::I32) { throw std::invalid_argument("embedding_scaled: ids must be I32"); }
+    if (out.dtype != DType::BF16) { throw std::invalid_argument("embedding_scaled: out must be BF16"); }
+    if (!(scale > 0.0F) || !std::isfinite(scale)) {
+        throw std::invalid_argument("embedding_scaled: scale must be positive and finite");
+    }
+    if (table.qtype != QType::BF16) {
+        throw std::invalid_argument("embedding_scaled: table must be dense BF16");
+    }
+    (void)common::operand::numel(ids, "embedding_scaled");
+    (void)common::operand::numel(out, "embedding_scaled");
+    require_ids_shape(ids);
+    require_out_shape(ids, out);
+    require_dense_metadata(table, out);
+    if (is_empty_T(ids, out)) { return; }
+    require_non_empty_tensors(ids, out);
+    if (table.qdata == nullptr) {
+        throw std::invalid_argument("embedding_scaled: dense table data must be non-null");
+    }
+    kernels::embed_gather_dense_scaled_kernel<<<linear_grid(out.numel()), kBlock, 0,
+                                                execution.stream()>>>(
+        static_cast<const std::int32_t*>(ids.data), static_cast<const __nv_bfloat16*>(table.qdata),
+        scale, static_cast<__nv_bfloat16*>(out.data), out.ne[0], ids.ne[0]);
     CUDA_CHECK(cudaGetLastError());
 }
 

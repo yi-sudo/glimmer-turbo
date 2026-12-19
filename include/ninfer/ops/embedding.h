@@ -21,6 +21,16 @@ namespace ninfer::ops {
 void embedding(const Tensor& ids, const Weight& table, Tensor& out, CudaExecutionView execution);
 
 /**
+ * out[d,t] = BF16_RNE(scale * FP32(table[ids[t],d])), one FP32 product per element.
+ *
+ * For tables stored without their per-tensor multiplier. Table is a contiguous dense BF16
+ * [vocab,D]; scale is positive and finite. ids, out, aliasing, empty extents and state follow
+ * embedding(). scale = 1 is bit-identical to embedding() on the same BF16 table.
+ */
+void embedding_scaled(const Tensor& ids, const Weight& table, float scale, Tensor& out,
+                      CudaExecutionView execution);
+
+/**
  * x[d,p] += sum_{c=0..3} table[d,indices[c,p]] * weights[c,p].
  *
  * Table [D,R] and x [D,P] are contiguous BF16, indices [4,P] is contiguous I32 with values
