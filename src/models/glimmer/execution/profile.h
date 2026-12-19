@@ -7,6 +7,7 @@
 #include "ninfer/ops/context_kv_materialize.h"
 
 #include <array>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -15,6 +16,23 @@ namespace ninfer::models::glimmer {
 class ModelDefinition;
 
 namespace execution {
+
+// Diagnostic: NINFER_GLIMMER_MLP_A16=1 restricts the text MLP Uses (gate, up, down) to A16, so a
+// width-16 speculative verify runs the same activation mode as single-token decode (which is A16 by
+// the NVFP4 route threshold). Default off: the Uses keep the artifact policy (AllowA4).
+[[nodiscard]] inline bool text_mlp_a16_only() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("NINFER_GLIMMER_MLP_A16");
+        return value && *value && *value != '0';
+    }();
+    return enabled;
+}
+
+template <class Use>
+[[nodiscard]] Use text_mlp_use(Use use) {
+    if (text_mlp_a16_only()) use.policy = decltype(use.policy)::A16Only;
+    return use;
+}
 
 // Profile side of as_divisor_nvfp4 (parameters.h): text nvfp4_mul matrices run as `nvfp4`.
 [[nodiscard]] inline ops::LinearProfile as_divisor_nvfp4(ops::LinearProfile p) {

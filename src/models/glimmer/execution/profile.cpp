@@ -34,7 +34,9 @@ public:
         const auto text = [&](WeightId id) { return as_divisor_nvfp4(linear(id)); };
         return BlockProfile{AttentionProfile{text(a.query), text(a.key), text(a.gate),
                                              text(a.value), text(a.output)},
-                            TextDenseProfile{text(w.ffn.gate), text(w.ffn.up), text(w.ffn.down)}};
+                            TextDenseProfile{text_mlp_use(text(w.ffn.gate)),
+                                             text_mlp_use(text(w.ffn.up)),
+                                             text_mlp_use(text(w.ffn.down))}};
     }
 
     qwen::VisionProfile vision(const qwen::VisionWeights& weights) const {

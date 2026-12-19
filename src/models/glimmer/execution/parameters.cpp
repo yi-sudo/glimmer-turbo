@@ -61,7 +61,9 @@ public:
                                             text(a.gate),         text(a.value),
                                             tensor(a.query_norm), tensor(a.key_norm),
                                             text(a.output)};
-        out.ffn         = TextDenseParameters{text(w.ffn.gate), text(w.ffn.up), text(w.ffn.down)};
+        out.ffn         = TextDenseParameters{text_mlp_use(text(w.ffn.gate)),
+                                              text_mlp_use(text(w.ffn.up)),
+                                              text_mlp_use(text(w.ffn.down))};
         return out;
     }
 
