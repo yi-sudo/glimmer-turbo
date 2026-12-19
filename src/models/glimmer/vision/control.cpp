@@ -64,7 +64,8 @@ EncoderBatch prepare_batch(const ExecutionInput& input, const models::vision::Wi
     for (const auto& placement : plan.placements) {
         const auto& unit = plan.units.at(placement.unit);
         const auto& g    = input.items.at(unit.item).grid;
-        const auto layout = make_unit_layout(g.temporal, g.height, g.width, input.config);
+        const auto layout = make_unit_layout(g.temporal, g.height, g.width, input.config,
+                                            !input.config.use_ij_pos_encoding);
         if (std::uint32_t(layout.patches) != unit.patches)
             throw std::logic_error("Glimmer Vision unit differs from its grid");
         out.patches.push_back(input.payloads.at(unit.item)->span());

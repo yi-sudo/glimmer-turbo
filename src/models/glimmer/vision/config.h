@@ -42,6 +42,9 @@ struct VisionConfig {
     float norm_epsilon            = 0; // LayerNorm eps (1e-5)
     float output_norm_epsilon     = 0; // text rms_norm_eps: weightless RMSNorm after the projection
     float rope_theta              = 0; // 10000, axial 2-D
+    // vision_config.use_ij_pos_encoding. true (Glimmer 1.5): the learned position table is sampled at the
+    // natural (row, column). false (Glimmer 1.0): the reference's transposed lookup (see geometry.h).
+    bool use_ij_pos_encoding = true;
     std::vector<bool> full_layer; // per layer: true = full attention, false = windowed
 
     [[nodiscard]] std::uint64_t patch_width() const noexcept {

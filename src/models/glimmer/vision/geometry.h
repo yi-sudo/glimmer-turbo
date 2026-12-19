@@ -32,12 +32,13 @@ struct UnitLayout {
     std::vector<std::array<float, 4>> table_weights;
 };
 
-// `reference_transposed_taps` = true reproduces the shipped reference exactly, including its
-// behaviour on non-square grids: the interpolation helper is handed grid (t, w, h) and decodes the
-// raster index p as (p / h, p % h) against axis sizes (w, h). It is identical to the natural
-// per-axis interpolation for square grids only. false gives the natural (row, column) lookup.
+// `reference_transposed_taps` = !VisionConfig::use_ij_pos_encoding.
+// false ("ij", Glimmer 1.5, the default for this checkpoint): the natural per-axis (row, column) lookup.
+// true ("xy", Glimmer 1.0): the interpolation helper is handed grid (t, w, h) and decodes the raster
+// index p as (p / h, p % h) against axis sizes (w, h) -- the behaviour of the ref copy hf-meta/ref/
+// modeling_muse_glimmer.py and of SGLang with use_ij_pos_encoding=False. Equal to "ij" for square grids.
 [[nodiscard]] UnitLayout make_unit_layout(std::int32_t frames, std::int32_t height,
                                           std::int32_t width, const VisionConfig&,
-                                          bool reference_transposed_taps = true);
+                                          bool reference_transposed_taps);
 
 } // namespace ninfer::models::glimmer::vision

@@ -55,6 +55,10 @@ VisionConfig parse_vision_config(std::string_view text, float text_rms_eps) {
         j["rope_parameters"].value("rope_type", std::string()) != "axial")
         throw std::invalid_argument("Glimmer Vision config: expected axial rope_parameters");
     c.rope_theta = j["rope_parameters"]["rope_theta"].get<float>();
+    // Required: Glimmer 1.0 and 1.5 differ here, so a missing key is an error rather than a guess.
+    if (!j.contains("use_ij_pos_encoding") || !j["use_ij_pos_encoding"].is_boolean())
+        throw std::invalid_argument("Glimmer Vision config: use_ij_pos_encoding (boolean) is required");
+    c.use_ij_pos_encoding = j["use_ij_pos_encoding"].get<bool>();
     if (!(text_rms_eps > 0))
         throw std::invalid_argument("Glimmer Vision config: invalid text rms_norm_eps");
     c.output_norm_epsilon = text_rms_eps;
@@ -87,6 +91,7 @@ VisionConfig default_vision_config() {
     c.norm_epsilon        = 1e-5F;
     c.output_norm_epsilon = 1e-5F;
     c.rope_theta          = 10000.0F;
+    c.use_ij_pos_encoding = true;
     c.full_layer.assign(c.depth, false);
     for (std::uint32_t i = 3; i < c.depth; i += 4) c.full_layer[i] = true;
     c.full_layer[c.depth - 1] = true;

@@ -1,7 +1,8 @@
 // Glimmer vision acceptance test: real checkpoint weights (packed by reference-vision/pack_vision.py)
 // through the NInfer encoder, compared with the oracle (reference-vision/oracle.py).
 //
-// Usage: ninfer_glimmer_vision_acceptance_test [--oracle DIR] [--pack DIR] [--batch] [stem ...]
+// Usage: ninfer_glimmer_vision_acceptance_test [--oracle DIR] [--pack DIR] [--xy] [stem ...]
+//   --xy: Glimmer 1.0 position lookup (use_ij_pos_encoding=false) against oracle dir out_xy; default is ij against out.
 //   no stems = every oracle image, one encode each, plus one multi-image batch encode.
 // Exit 0 when every stage is within its tolerance (see `Criterion`), 77 when CUDA or the data are absent.
 #include "models/common/vision/resources.h"
@@ -238,9 +239,12 @@ struct Case {
     PreparedImage prepared;
 };
 
-int run(const fs::path& oracle, const fs::path& pack, std::vector<std::string> stems, bool batch_only_extra) {
+int run(const fs::path& oracle, const std::string& out_name, bool use_ij, const fs::path& pack,
+        std::vector<std::string> stems, bool batch_only_extra) {
     auto& env = cuda_environment();
-    const auto config = default_vision_config();
+    auto config = default_vision_config();
+    config.use_ij_pos_encoding = use_ij;
+    std::printf("position table lookup: %s (oracle dir %s)\n", use_ij ? "ij (use_ij_pos_encoding=true)" : "xy (use_ij_pos_encoding=false)", out_name.c_str());
     const ProcessorConfig processor;
     std::printf("loading %s\n", pack.string().c_str());
     WeightStore store(pack, env.context.device());
@@ -249,7 +253,7 @@ int run(const fs::path& oracle, const fs::path& pack, std::vector<std::string> s
     cuda_synchronize();
 
     if (stems.empty())
-        for (const auto& e : fs::directory_iterator(oracle / "out"))
+        for (const auto& e : fs::directory_iterator(oracle / out_name))
             if (e.is_directory()) stems.push_back(e.path().filename().string());
     std::sort(stems.begin(), stems.end());
 
@@ -257,7 +261,7 @@ int run(const fs::path& oracle, const fs::path& pack, std::vector<std::string> s
     for (const auto& stem : stems) {
         Case c;
         c.stem = stem;
-        c.dir  = oracle / "out" / stem;
+        c.dir  = oracle / out_name / stem;
         const auto manifest = nlohmann::json::parse(std::ifstream(c.dir / "manifest.json"));
         c.source_h = manifest["source_size_hw"][0].get<std::uint32_t>();
         c.source_w = manifest["source_size_hw"][1].get<std::uint32_t>();
@@ -337,7 +341,8 @@ int run(const fs::path& oracle, const fs::path& pack, std::vector<std::string> s
             const auto n = std::size_t(c.prepared.geometry.patch_count), f = std::size_t(c.prepared.geometry.features);
             std::printf("-- %s  grid %dx%d  patches %zu  tokens %zu\n", name.c_str(), c.prepared.geometry.grid_height,
                         c.prepared.geometry.grid_width, n, f);
-            const auto layout = make_unit_layout(1, c.prepared.geometry.grid_height, c.prepared.geometry.grid_width, config);
+            const auto layout = make_unit_layout(1, c.prepared.geometry.grid_height, c.prepared.geometry.grid_width, config,
+                                           !config.use_ij_pos_encoding);
 
             // tower stages: mine is [hidden, n] in window order; oracle is [n, hidden] raster.
             // Pass rule for every tower stage: mine vs the exact-math (f32) oracle must not be worse
@@ -434,20 +439,23 @@ int main(int argc, char** argv) {
     fs::path root = fs::path(std::getenv("HOME")) / "projects/glimmer-port/reference-vision";
     fs::path oracle = root, pack = root / "pack";
     std::vector<std::string> stems;
-    bool batch_only = false;
+    bool batch_only = false, use_ij = true;
+    std::string out_name = "out";
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--oracle" && i + 1 < argc) oracle = argv[++i];
         else if (a == "--pack" && i + 1 < argc) pack = argv[++i];
         else if (a == "--batch") batch_only = true;
+        else if (a == "--xy") { use_ij = false; out_name = "out_xy"; }
+        else if (a == "--out-name" && i + 1 < argc) out_name = argv[++i]; // after --xy: mismatch probe
         else stems.push_back(a);
     }
-    if (ninfer::test::cuda_unavailable() || !fs::exists(oracle / "out") || !fs::exists(pack / "vision_pack.bin")) {
+    if (ninfer::test::cuda_unavailable() || !fs::exists(oracle / out_name) || !fs::exists(pack / "vision_pack.bin")) {
         std::printf("SKIP: CUDA or oracle/pack data unavailable\n");
         return 77;
     }
     try {
-        return run(oracle, pack, stems, batch_only);
+        return run(oracle, out_name, use_ij, pack, stems, batch_only);
     } catch (const std::exception& e) {
         std::cerr << "ERROR: " << e.what() << '\n';
         return 1;
