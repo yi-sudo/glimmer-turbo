@@ -39,8 +39,17 @@ public:
                                              text_mlp_use(text(w.ffn.down))}};
     }
 
-    qwen::VisionProfile vision(const qwen::VisionWeights& weights) const {
-        return qwen::describe_vision(weights, [&](WeightId id) { return plan_.input(id); });
+    // Weights-based counterpart of vision::describe_vision (planning runs before parameters
+    // exist): every vision projection is read through its first (only) Use.
+    vision::VisionProfile vision(const vision::VisionWeights& w) const {
+        const auto use = [&](WeightId id) { return linear(WeightUseId{id, 0}); };
+        vision::VisionProfile out{use(w.patch_embedding), use(w.merger_fc1), use(w.merger_fc2),
+                                  use(w.projection), {}};
+        out.layers.reserve(w.layers.size());
+        for (const auto& l : w.layers)
+            out.layers.push_back({use(l.query), use(l.key), use(l.value), use(l.output),
+                                  use(l.fc1), use(l.fc2)});
+        return out;
     }
 
     // The drafter's NVFP4 matrices are nvfp4_mul like the text ones and run through the same

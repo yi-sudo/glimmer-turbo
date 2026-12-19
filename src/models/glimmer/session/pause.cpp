@@ -106,7 +106,7 @@ std::vector<PauseOption> SessionImpl::pause_options(SequenceHandle handle) const
     bool can_snapshot   = control.lifecycle != Lifecycle::Replaying && frontier && state.kv &&
                         state_store->valid(state.continuation.image);
     if (can_snapshot && control.base->vision)
-        can_snapshot = control.base->vision->can_checkpoint(frontier);
+        can_snapshot = control.base->complete_frontier(frontier);
 
     ContextReleaseSet optional_storage;
     if (state.pending_write.valid() &&

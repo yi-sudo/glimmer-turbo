@@ -36,8 +36,8 @@ std::string prefill_signature(const ModelDefinition& model, std::uint32_t chunk)
     if (config.vision) {
         const auto& v   = *config.vision;
         facts["vision"] = {
-            v.depth,      v.hidden_size,         v.intermediate_size,  v.num_heads,
-            v.patch_size, v.temporal_patch_size, v.spatial_merge_size, v.num_position_embeddings};
+            v.depth,      v.hidden,         v.intermediate, v.heads,
+            v.patch_size, v.temporal_patch, v.merge_size,   v.posemb_grid};
     }
     std::vector<const BoundWeight*> weights;
     // PrefillWork prices primary Text/Vision reconstruction. The coefficients were measured

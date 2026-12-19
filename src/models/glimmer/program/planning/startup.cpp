@@ -5,7 +5,7 @@
 #include "models/glimmer/planning.h"
 #include "models/glimmer/program/planning/startup.h"
 #include "models/glimmer/work.h"
-#include "models/common/qwen/vision/vision.h"
+#include "models/glimmer/vision/execution.h"
 #include "models/glimmer/execution/workspace.h"
 #include "core/device.h"
 #include "core/platform.h"
@@ -460,8 +460,8 @@ WorkspaceSpec build_workspace_plan(const SequencePlanImpl& plan) {
     out.capacity = out.general_capacity;
     if (plan.features.vision) {
         out.vision =
-            qwen::VisionContext::plan_resources(*profile.config.vision, *profile.vision,
-                                                plan.capacity, plan.vision_memory_budget_bytes);
+            vision::plan_resources(*profile.config.vision, *profile.vision, plan.capacity,
+                                   plan.vision_memory_budget_bytes);
         out.capacity = std::max(out.capacity, out.vision->encoder.workspace_bytes);
     }
     return out;

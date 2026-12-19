@@ -1,6 +1,6 @@
 #pragma once
 
-#include "models/common/qwen/vision/parameters.h"
+#include "models/glimmer/vision/weights.h"
 
 #include "core/weight_bank.h"
 #include "models/common/dflash/weights.h"
@@ -46,7 +46,7 @@ struct ProposalWeights {
 // Handles refer to the frozen model's weight array. No artifact ID lookup is needed in execution.
 struct ModelWeights {
     TextWeights text;
-    std::optional<qwen::VisionWeights> vision;
+    std::optional<vision::VisionWeights> vision;
     std::optional<dflash::Weights> draft;
     std::optional<ProposalWeights> proposal;
 };

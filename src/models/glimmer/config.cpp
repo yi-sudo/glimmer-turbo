@@ -140,7 +140,6 @@ Config parse_config(const artifact::Directory& directory, const LoadOptions& opt
             (options.vision || options.speculative != SpeculativeBackend::None)) {
             throw ArtifactError("CausalScoring loads the Text backbone only");
         }
-        if (options.vision) { throw ArtifactError("vision is not supported yet"); }
         if (options.mtp()) { throw ArtifactError("Glimmer has no MTP component"); }
         if (options.dspark()) { throw ArtifactError("Glimmer has no DSpark component"); }
         if (options.speculative != SpeculativeBackend::None &&
@@ -153,6 +152,12 @@ Config parse_config(const artifact::Directory& directory, const LoadOptions& opt
         }
         Config out;
         out.text = text(directory.component("text").config);
+        if (options.vision) {
+            out.vision = vision::parse_vision_config(directory.component("vision").config.dump(),
+                                                     out.text.rms_norm_eps);
+            if (out.vision->text_hidden != out.text.hidden_size)
+                throw ArtifactError("vision output_width differs from the text hidden_size");
+        }
         if (options.speculative == SpeculativeBackend::DFlash ||
             options.speculative == SpeculativeBackend::DFlash2) {
             // Selector codebooks and the mask token live in the unpadded vocabulary.

@@ -236,4 +236,33 @@ void draft_capture(const char* name, const Tensor& value, CudaExecutionView exec
                                    << value.ne[3] << '\n';
 }
 
+bool embed_dump_enabled() {
+    static const bool on = [] {
+        const char* dir = std::getenv("NINFER_GLIMMER_DUMP_EMBED");
+        return dir && *dir;
+    }();
+    return on;
+}
+
+void dump_embeddings(const Tensor& value, const Tensor& positions, CudaExecutionView execution) {
+    if (!embed_dump_enabled()) return;
+    if (value.dtype != DType::BF16 || !value.is_contiguous() || positions.dtype != DType::I32)
+        throw std::invalid_argument("embedding dump expects contiguous BF16 rows and I32 positions");
+    const std::int32_t rows = value.ne[0], columns = value.ne[1];
+    CUDA_CHECK(cudaStreamSynchronize(execution.stream()));
+    std::vector<std::int32_t> where(static_cast<std::size_t>(columns));
+    std::vector<std::uint16_t> data(std::size_t(rows) * columns);
+    CUDA_CHECK(cudaMemcpy(where.data(), positions.data, where.size() * sizeof(std::int32_t),
+                          cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaMemcpy(data.data(), value.data, data.size() * sizeof(std::uint16_t),
+                          cudaMemcpyDeviceToHost));
+    const std::string path = std::string(std::getenv("NINFER_GLIMMER_DUMP_EMBED")) + "/embed_" +
+                             std::to_string(where.front()) + "_" + std::to_string(columns) + ".bin";
+    std::ofstream out(path, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(&rows), sizeof(rows));
+    out.write(reinterpret_cast<const char*>(&columns), sizeof(columns));
+    out.write(reinterpret_cast<const char*>(where.data()), std::streamsize(where.size() * 4));
+    out.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size() * 2));
+}
+
 } // namespace ninfer::models::glimmer::execution::debug

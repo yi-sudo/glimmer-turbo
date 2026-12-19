@@ -1478,7 +1478,8 @@ void test_prompts(Env& env) {
                 "reasoning continuation prompt");
     }
 
-    // Media is rejected for now, with a clear error; templates still locate the placeholders.
+    // Without vision (this frontend is built with vision_enabled = false) images are rejected with
+    // a clear error; video is not implemented at all.
     {
         ChatMessage user;
         user.role = ChatRole::User;
@@ -1492,9 +1493,10 @@ void test_prompts(Env& env) {
             (void)env.frontend->prepare(input);
         } catch (const RequestError& error) {
             rejected = error.kind() == RequestErrorKind::InvalidMedia &&
-                       std::string(error.what()).find("not supported yet") != std::string::npos;
+                       std::string(error.what()).find("requires an Engine started with vision") !=
+                           std::string::npos;
         }
-        require(rejected, "image input is rejected with InvalidMedia");
+        require(rejected, "image input without vision is rejected with InvalidMedia");
         rejected = false;
         try {
             (void)env.frontend->count_tokens(input);
@@ -1507,7 +1509,9 @@ void test_prompts(Env& env) {
         try {
             (void)env.frontend->prepare(input);
         } catch (const RequestError& error) {
-            rejected = error.kind() == RequestErrorKind::InvalidMedia;
+            rejected = error.kind() == RequestErrorKind::InvalidMedia &&
+                       std::string(error.what()).find("video input is not supported") !=
+                           std::string::npos;
         }
         require(rejected, "video input is rejected with InvalidMedia");
     }

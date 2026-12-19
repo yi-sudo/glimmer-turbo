@@ -11,6 +11,9 @@
 namespace ninfer::models::glimmer {
 namespace {
 
+// Shortest media identity span: <|image_start|> + one <|patch|> run + <|image_end|>.
+constexpr std::uint32_t kMinimumMediaSpanTokens = 3;
+
 std::uint32_t directory_count(std::uint64_t count) {
     if (count > std::numeric_limits<std::uint32_t>::max())
         throw std::overflow_error("Glimmer Context metadata capacity exceeds uint32");
@@ -132,7 +135,7 @@ SequencePlanner make_sequence_planner(std::shared_ptr<const execution::ModelProf
     const auto recovery_concurrency = impl->minimum->causal_scoring ? 0U : options.max_concurrency;
     const bool vision               = impl->minimum->profile->options.vision;
     const context::PrefixMetadataLayout prefix_layout{
-        vision, vision ? qwen::kMinimumMediaSpanTokens : 0, qwen::kMinimumMediaSpanTokens};
+        vision, vision ? kMinimumMediaSpanTokens : 0, kMinimumMediaSpanTokens};
     metadata.fixed_bytes +=
         TokenCountBuilder::capacity_bytes(
             impl->minimum->causal_scoring ? 0 : impl->minimum->profile->public_tokens) +

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "models/common/dflash/config.h"
-#include "models/common/qwen/vision/parameters.h"
+#include "models/glimmer/vision/config.h"
 #include "models/load_options.h"
 #include "models/registry.h"
 
@@ -69,8 +69,8 @@ struct TextConfig {
 
 struct Config {
     TextConfig text;
-    // Always empty: Glimmer vision is deferred and parse_config rejects `vision` loading.
-    std::optional<qwen::VisionConfig> vision;
+    // Present when vision loading was requested (LoadOptions::vision).
+    std::optional<vision::VisionConfig> vision;
     std::optional<dflash::Config> draft;
 };
 

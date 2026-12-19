@@ -1,6 +1,6 @@
 #pragma once
 
-#include "models/common/qwen/vision/vision.h"
+#include "models/glimmer/vision/execution.h"
 #include "models/glimmer/planning.h"
 
 #include "core/cyclic_kv_cache.h"

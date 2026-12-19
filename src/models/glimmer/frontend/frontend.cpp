@@ -5,6 +5,7 @@
 #include "models/glimmer/frontend/chat_template.h"
 #include "models/glimmer/frontend/media_expansion.h"
 #include "models/glimmer/frontend/prepared_prompt.h"
+#include "models/glimmer/frontend/processor.h"
 #include "models/glimmer/frontend/prompt_layout.h"
 #include "models/glimmer/frontend/resources.h"
 #include "runtime/contract/request.h"
@@ -24,18 +25,28 @@ std::uint32_t checked_count(std::size_t count) {
     return static_cast<std::uint32_t>(count);
 }
 
-// Text-only for now. The template wrapper already locates media parts and `expand_media` already
-// builds the placeholder runs, so enabling vision means replacing this check with a processor
-// that turns each OwnedMedia into a VisionItem and passes the items to `expand_media`.
-void require_text_only(std::span<const ChatMessage> messages) {
+// Images need an Engine started with vision; video is not implemented.
+void require_media_support(std::span<const ChatMessage> messages, bool vision_enabled) {
     for (const auto& message : messages) {
         for (const auto& part : message.parts) {
-            if (part.kind == MessagePartKind::Media) {
+            if (part.kind != MessagePartKind::Media) continue;
+            if (part.media.kind == MediaKind::Video)
                 throw RequestError(RequestErrorKind::InvalidMedia,
-                                   "Muse Glimmer image and video input is not supported yet");
-            }
+                                   "Muse Glimmer video input is not supported yet");
+            if (!vision_enabled)
+                throw RequestError(RequestErrorKind::InvalidMedia,
+                                   "Muse Glimmer image input requires an Engine started with vision");
         }
     }
+}
+
+std::vector<const OwnedMedia*> media_sources(const RenderedChat& chat,
+                                             std::span<const ChatMessage> messages) {
+    std::vector<const OwnedMedia*> result;
+    result.reserve(chat.media.size());
+    for (const auto& media : chat.media)
+        result.push_back(&messages[media.message].parts[media.part].media);
+    return result;
 }
 
 void sort_unique(std::vector<std::uint32_t>& values) {
@@ -116,10 +127,16 @@ public:
     Impl(const FrontendResources& resources, models::frontend::FrontendOptions options)
         : chat(models::frontend::load_chat_template(resources.text, options.chat_template_path)),
           tokenizer(resources.text.tokenizer), sampling(resources.sampling),
-          output(resources, options.grammar_cache_bytes), max_context(options.max_context) {
+          output(resources, options.grammar_cache_bytes), max_context(options.max_context),
+          vision_enabled(options.vision_enabled) {
         if (!tokenizer)
             throw std::invalid_argument("Glimmer frontend requires parsed text resources");
         if (!max_context) throw std::invalid_argument("frontend max_context must be nonzero");
+        if (vision_enabled) {
+            if (!resources.processor)
+                throw std::invalid_argument("Glimmer Vision requires parsed processor resources");
+            processor = std::make_unique<Processor>(*resources.processor, options);
+        }
     }
 
     CompiledChatTemplate chat;
@@ -127,6 +144,8 @@ public:
     SamplingPreset sampling;
     OutputResources output;
     std::uint32_t max_context = 0;
+    bool vision_enabled       = false;
+    std::unique_ptr<Processor> processor;
 };
 
 PreparedPrompt::PreparedPrompt() noexcept                            = default;
@@ -173,7 +192,9 @@ ModelSamplingDefaults Frontend::sampling_defaults() const noexcept {
     return {.thinking = impl_->sampling, .non_thinking = impl_->sampling};
 }
 
-MediaCacheSummary Frontend::media_cache_summary() const { return {}; }
+MediaCacheSummary Frontend::media_cache_summary() const {
+    return impl_->processor ? impl_->processor->media_cache_summary() : MediaCacheSummary{};
+}
 
 SamplingPreset Frontend::sampling_for(const PreparedPrompt& prompt) const {
     return PreparedPromptAccess::view(prompt).sampling;
@@ -183,13 +204,23 @@ PreparedPrompt Frontend::prepare(PromptInput input, const PreparationControl& co
     const auto start = Clock::now();
     models::frontend::check_preparation_control(control);
     models::frontend::validate_context_cache_hints(input.context_cache, input.messages.size());
-    require_text_only(input.messages);
+    require_media_support(input.messages, impl_->vision_enabled);
 
     PromptBoundaries boundaries;
     auto rendered = impl_->chat.render(input.messages, input.options, input.context_cache.markers,
                                        boundaries, control);
     auto data     = std::make_unique<PreparedPromptData>();
     std::vector<std::vector<text::ByteSpan>> media_spans;
+    if (!rendered.media.empty()) {
+        auto prepared = impl_->processor->prepare(media_sources(rendered, input.messages),
+                                                  data->prepare, control);
+        media_spans   = expand_media(rendered, boundaries, prepared.items,
+                                     {.merge_size = impl_->processor->merge_size()});
+        for (auto& item : prepared.items)
+            data->identity.media.push_back(
+                {std::move(item), impl_->processor->preparation_digest()});
+        data->media_payloads = std::move(prepared.payloads);
+    }
     encode_prompt(*data, *impl_->tokenizer, rendered, boundaries, input.context_cache,
                   impl_->max_context, media_spans);
     models::frontend::check_preparation_control(control, "Glimmer tokenization");
@@ -205,8 +236,14 @@ PreparedPrompt Frontend::prepare(PromptInput input, const PreparationControl& co
 
 std::uint32_t Frontend::count_tokens(PromptInput input, const PreparationControl& control) const {
     models::frontend::check_preparation_control(control);
-    require_text_only(input.messages);
+    require_media_support(input.messages, impl_->vision_enabled);
     auto rendered = impl_->chat.render(input.messages, input.options, control);
+    if (!rendered.media.empty()) {
+        const auto items =
+            impl_->processor->inspect(media_sources(rendered, input.messages), control);
+        PromptBoundaries unused;
+        (void)expand_media(rendered, unused, items, {.merge_size = impl_->processor->merge_size()});
+    }
     const auto encoded = impl_->tokenizer->encode_with_boundaries(rendered.output.text, {}, {},
                                                                   rendered.output.literal_spans);
     models::frontend::check_preparation_control(control, "Glimmer tokenization");

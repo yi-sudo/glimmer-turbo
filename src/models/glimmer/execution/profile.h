@@ -1,6 +1,6 @@
 #pragma once
 
-#include "models/common/qwen/vision/parameters.h"
+#include "models/glimmer/vision/weights.h"
 
 #include "models/glimmer/config.h"
 #include "models/load_options.h"
@@ -92,7 +92,7 @@ struct ModelProfile {
     std::uint32_t public_tokens;
     std::uint32_t control_token_limit = 0;
     TextProfile text;
-    std::optional<qwen::VisionProfile> vision;
+    std::optional<vision::VisionProfile> vision;
     std::optional<DraftProfile> draft;
     std::optional<ProposalProfile> proposal;
 };

@@ -189,7 +189,7 @@ void TextRun::bind_attention_readout(std::uint32_t layer, const CausalAttentionS
 void TextRun::prefix() {
     const auto& cfg = view_.parameters.profile->config.text;
     if (inputs_.input_embeddings) {
-        // Vision is deferred; supplied embeddings must already carry embed_norm.
+        // Supplied embeddings must already carry embed_norm.
         const auto& embedding = *inputs_.input_embeddings;
         copy_bytes_async({residual_.data, residual_.bytes(), residual_.device},
                          {embedding.data, embedding.bytes(), embedding.device}, view_.execution);
@@ -207,6 +207,14 @@ void TextRun::prefix() {
         ops::rmsnorm(raw, view_.parameters.text.embed_norm, eps, /*unit_offset=*/false, residual_,
                      view_.execution);
     }
+    // Vision rows are already perception-normalized: they replace placeholder rows unscaled.
+    if (inputs_.visual)
+        for (const auto& slice : inputs_.visual->slices)
+            if (slice.features.numel() != 0)
+                ops::scatter(slice.features, slice.columns, residual_, view_.execution);
+    if (debug::embed_dump_enabled() && is_sequence(update_))
+        debug::dump_embeddings(residual_, inputs_.cache_positions.view({residual_.ne[1]}),
+                               view_.execution);
     if (debug::enabled() && is_sequence(update_))
         debug::capture("embed_out", residual_, inputs_.cache_positions.view({residual_.ne[1]}),
                        view_.execution);

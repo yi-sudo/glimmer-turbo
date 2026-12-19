@@ -84,7 +84,7 @@ SessionImpl::pause_host_requirements(SequenceHandle handle) const {
                               ? control.prefill->cursor
                               : sequence.continuation.metadata.execution_frontier;
     if (!frontier) { return std::nullopt; }
-    if (control.base->vision && !control.base->vision->can_checkpoint(frontier)) return {};
+    if (control.base->vision && !control.base->complete_frontier(frontier)) return {};
     context::HostWriteRequirements write;
     write.state_images = state_store->host_resident(sequence.continuation.image) ? 0 : 1;
     write.kv_pages.resize(directory.pool_count());

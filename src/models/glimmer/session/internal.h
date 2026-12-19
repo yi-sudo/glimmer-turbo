@@ -7,7 +7,7 @@
 #include "models/common/context/prefix.h"
 #include "models/common/context/work.h"
 #include "models/common/context/recovery_store.h"
-#include "models/common/qwen/vision/control.h"
+#include "models/glimmer/vision/control.h"
 
 #include <array>
 #include <deque>
@@ -34,7 +34,7 @@ struct RequestBasePlanImpl {
     runtime::RequestPlanSummary summary;
     models::frontend::PreparedContextCache context_cache;
     ResolvedSamplingParameters sampling;
-    std::shared_ptr<const qwen::VisionExecutionInput> vision;
+    std::shared_ptr<const vision::ExecutionInput> vision;
     std::vector<CaptureGroup> capture_groups;
     context::PrefixQuery query;
     std::vector<context::MediaIdentityView> media;
@@ -48,6 +48,9 @@ struct RequestBasePlanImpl {
     bool allow_prefix_reuse           = false;
 
     [[nodiscard]] bool accepts_capture(std::uint32_t frontier) const noexcept;
+    // False when the frontier splits a media placeholder run (frontiers past the prompt are
+    // complete).
+    [[nodiscard]] bool complete_frontier(std::uint32_t frontier) const noexcept;
     [[nodiscard]] CaptureGroup capture_group(std::uint32_t frontier) const;
 };
 enum class Lifecycle : std::uint8_t {
@@ -415,8 +418,8 @@ public:
     [[nodiscard]] PhysicalUsageSnapshot physical_usage() const noexcept;
 
     SessionPlan plan;
-    vision::Window vision_window;
-    [[nodiscard]] std::optional<qwen::VisionWork>
+    models::vision::Window vision_window;
+    [[nodiscard]] std::optional<vision::Work>
     prepare_visual(const SequenceState&, std::uint32_t begin, std::uint32_t end);
     runtime::Executor<ExecutionTypes>* executor_ = nullptr;
 
@@ -541,7 +544,7 @@ public:
                                            std::uint32_t end) const;
     [[nodiscard]] std::uint32_t window_end(const SequenceState&, const RequestControl&,
                                            std::uint32_t begin, std::uint32_t end,
-                                           const vision::Window&) const;
+                                           const models::vision::Window&) const;
     void ensure_sequence_kv_mapped(SequenceState&, std::uint32_t main, std::uint32_t backend,
                                    context::ContextTransaction&);
     void complete_state_write(SequenceState&);

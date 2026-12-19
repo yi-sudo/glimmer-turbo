@@ -67,8 +67,8 @@ public:
         return out;
     }
 
-    qwen::VisionParameters vision(const qwen::VisionWeights& weights) const {
-        return qwen::prepare_vision(model_.weight_data(), weights);
+    vision::VisionParameters vision(const vision::VisionWeights& weights) const {
+        return vision::prepare_vision_parameters(model_, weights);
     }
 
     DynamicConvParameters convolution(const dflash::DynamicConvWeights& w) const {
