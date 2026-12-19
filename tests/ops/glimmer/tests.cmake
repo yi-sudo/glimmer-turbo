@@ -40,6 +40,10 @@ ninfer_add_op_test(glimmer_sliding_prefill SOURCES ${_g}/glimmer_sliding_prefill
 glimmer_linear(glimmer_linear_mid_tokens ${_g}/glimmer_linear_mid_tokens.cpp
   ${_l}/projection/runner.cpp ${_l}/projection/output_scan.cu)
 glimmer_linear(glimmer_linear_row_independence_mid ${_g}/glimmer_linear_row_independence_mid.cpp)
+# K5: W4A4 MLP routes (pipelined / split-K A4 MMA) at decode, verification and prefill extents.
+glimmer_linear(glimmer_linear_mlp_a4 ${_g}/glimmer_linear_mlp_a4.cpp
+  ${_l}/projection/runner.cpp ${_l}/projection/output_scan.cu)
+glimmer_linear(glimmer_linear_row_independence_a4 ${_g}/glimmer_linear_row_independence_a4.cpp)
 glimmer_linear(glimmer_drafter_linear_split_mid ${_g}/drafter_linear_split_mid.cpp ${_l}/split/runner.cpp)
 glimmer_linear(glimmer_drafter_linear_swiglu_mid ${_g}/drafter_linear_swiglu_mid.cpp ${_l}/swiglu/runner.cpp)
 add_executable(glimmer_drafter_linear_topk_mid ${_g}/drafter_linear_topk_mid.cpp)

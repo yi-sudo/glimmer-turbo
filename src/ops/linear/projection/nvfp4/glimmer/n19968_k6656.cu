@@ -4,6 +4,7 @@
 #include "ops/linear/projection/nvfp4/nvfp4_shapes.h"
 #include "ops/linear/projection/nvfp4/nvfp4_launch.cuh"
 #include "ops/linear/kernels/nvfp4/nvfp4_instances.cuh"
+#include "ops/linear/projection/nvfp4/glimmer/a4_split_routes.cuh"
 
 namespace ninfer::ops::detail {
 namespace {
@@ -40,6 +41,22 @@ void launch_a16(const Tensor& x, const Weight& w, Tensor& y, cudaStream_t stream
 }
 
 Nvfp4A4Route select_a4(std::int32_t tokens) {
+    // 17..192 and 257..512 columns: pipelined A4 MMA with the token tiles of a row block adjacent
+    // (weights read once from DRAM). No K split: every output is the MMA chain of the generic A4
+    // MMA, so results are bit-identical to it. 193..256 and above 512 keep the generic routes.
+    {
+        namespace a4 = glimmer_a4;
+        if (tokens > 16 && tokens <= 32)
+            return a4::route<Geometry, a4::Schedule<32, 128, 512, 1, 4, 2>>();
+        if (tokens > 32 && tokens <= 64)
+            return a4::route<Geometry, a4::Schedule<64, 64, 512, 2, 2, 2, 1, 2>>();
+        if (tokens > 64 && tokens <= 128)
+            return a4::route<Geometry, a4::Schedule<128, 128, 256, 2, 4, 2>>();
+        if (tokens > 128 && tokens <= 192)
+            return a4::route<Geometry, a4::Schedule<64, 128, 256, 2, 4, 3>>();
+        if (tokens > 256 && tokens <= 512)
+            return a4::route<Geometry, a4::Schedule<128, 128, 256, 2, 4, 2>>();
+    }
     if (tokens <= 16) return nvfp4_a4_mma_route<Geometry, T16R64>();
     if (tokens <= 128) return nvfp4_a4_mma_route<Geometry, T32R64>();
     if (tokens <= 192) return nvfp4_a4_mma_route<Geometry, T64R128>();

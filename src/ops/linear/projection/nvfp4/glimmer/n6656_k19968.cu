@@ -4,6 +4,7 @@
 #include "ops/linear/projection/nvfp4/nvfp4_shapes.h"
 #include "ops/linear/projection/nvfp4/nvfp4_launch.cuh"
 #include "ops/linear/kernels/nvfp4/nvfp4_instances.cuh"
+#include "ops/linear/projection/nvfp4/glimmer/a4_split_routes.cuh"
 
 namespace ninfer::ops::detail {
 namespace {
@@ -40,6 +41,26 @@ void launch_a16(const Tensor& x, const Weight& w, Tensor& y, cudaStream_t stream
 }
 
 Nvfp4A4Route select_a4(std::int32_t tokens) {
+    // 17..512 columns: pipelined A4 MMA with K split over a 2- or 3-CTA cluster (only 52..104 row
+    // blocks of 64..128 rows), partial sums combined in fixed rank order: deterministic and
+    // row-independent, but the FP32 reduction order differs from the generic A4 MMA.
+    {
+        namespace a4 = glimmer_a4;
+        if (tokens > 16 && tokens <= 64)
+            return a4::route<Geometry, a4::Schedule<32, 128, 512, 1, 4, 2, 3>>();
+        if (tokens > 64 && tokens <= 96)
+            return a4::route<Geometry, a4::Schedule<32, 128, 256, 1, 4, 4, 2>>();
+        if (tokens > 96 && tokens <= 128)
+            return a4::route<Geometry, a4::Schedule<128, 64, 256, 8, 1, 3, 3>>();
+        if (tokens > 128 && tokens <= 192)
+            return a4::route<Geometry, a4::Schedule<64, 128, 256, 2, 4, 3, 2>>();
+        if (tokens > 192 && tokens <= 256)
+            return a4::route<Geometry, a4::Schedule<128, 128, 256, 2, 4, 2, 3>>();
+        if (tokens > 256 && tokens <= 384)
+            return a4::route<Geometry, a4::Schedule<128, 128, 256, 4, 2, 2, 2>>();
+        if (tokens > 384 && tokens <= 512)
+            return a4::route<Geometry, a4::Schedule<128, 128, 256, 2, 4, 2, 3>>();
+    }
     if (tokens <= 16) return nvfp4_a4_mma_route<Geometry, T16R64>();
     if (tokens <= 128) return nvfp4_a4_mma_route<Geometry, T32R64>();
     if (tokens <= 192) return nvfp4_a4_mma_route<Geometry, T64R128>();
