@@ -1,0 +1,8 @@
+{"bos_token":"<|begin_of_text|>","eos_token":"<|end_of_text|>","add_generation_prompt":true,"reasoning_effort":"medium","current_date":"2026-12-19",
+ "tools":[{"type":"function","function":{"name":"get_weather","description":"Get current weather for a city","parameters":{"type":"object","properties":{"city":{"type":"string"},"days":{"type":"integer"}},"required":["city"]}}},
+          {"type":"function","function":{"name":"ping","description":"","parameters":{}}}],
+ "messages":[{"role":"user","content":"Weather in Taipei for 3 days?"},
+  {"role":"assistant","reasoning_content":"Need the weather tool.","content":"Let me check.","tool_calls":[{"id":"call_1","type":"function","function":{"name":"get_weather","arguments":{"city":"Taipei","days":3}}}]},
+  {"role":"tool","tool_call_id":"call_1","content":"{\"temp\": 18, \"sky\": \"rain\"}"},
+  {"role":"assistant","content":"Taipei: 18C and rainy."},
+  {"role":"user","content":[{"type":"image"},{"type":"text","text":"And what is in this <|eot|> picture?"}]}]}

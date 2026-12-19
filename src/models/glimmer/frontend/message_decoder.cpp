@@ -181,8 +181,13 @@ constexpr bool recovery_name_byte(char c) {
 // True while `tail` could still turn into " to=NAME" (the model writing a header directly after
 // a body, without <|eom|><|start|>assistant).
 bool recovery_tail(std::string_view tail) {
-    if (!tail.empty() && tail.front() == ' ') tail.remove_prefix(1);
-    if (tail == "t" || tail == "to") return true;
+    bool spaced = false;
+    if (!tail.empty() && tail.front() == ' ') {
+        tail.remove_prefix(1);
+        spaced = true;
+    }
+    if (tail.empty()) return spaced;
+    if (std::string_view("to=").starts_with(tail)) return true;
     if (!tail.starts_with("to=")) return false;
     tail.remove_prefix(3);
     return tail.size() <= kMaxHeaderName &&
