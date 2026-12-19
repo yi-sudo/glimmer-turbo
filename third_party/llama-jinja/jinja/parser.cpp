@@ -589,6 +589,27 @@ private:
         return left;
     }
 
+    // Whether the next token begins the parenthesis-free argument of a test. Operators and
+    // clause keywords that may legally follow a test never do.
+    bool starts_test_argument() const {
+        switch (peek().t) {
+        case token::numeric_literal:
+        case token::string_literal:
+        case token::open_square_bracket:
+        case token::open_curly_bracket:
+            return true;
+        case token::identifier: {
+            static const char* const kStops[] = {"else", "or", "and", "is", "if", "in", "not",
+                                                 "recursive"};
+            for (const char* stop : kStops)
+                if (peek().value == stop) return false;
+            return true;
+        }
+        default:
+            return false;
+        }
+    }
+
     statement_ptr parse_test_expression() {
         auto operand = parse_filter_expression();
         while (is_identifier("is")) {
@@ -600,8 +621,17 @@ private:
                 negate = true;
             }
             auto test_id = parse_primary_expression();
-            // FIXME: tests can also be expressed like this: if x is eq 3
-            if (is(token::open_paren)) test_id = parse_call_expression(std::move(test_id));
+            if (is(token::open_paren)) {
+                test_id = parse_call_expression(std::move(test_id));
+            } else if (starts_test_argument()) {
+                // Jinja2 grammar: a test takes one parenthesis-free argument, as in
+                // `x is sameas false` or `n is divisibleby 3`.
+                size_t arg_pos = current;
+                auto arg       = parse_member_expression(parse_primary_expression());
+                statements args;
+                args.push_back(std::move(arg));
+                test_id = mk_stmt<call_expression>(arg_pos, std::move(test_id), std::move(args));
+            }
             operand =
                 mk_stmt<test_expression>(start_pos, std::move(operand), negate, std::move(test_id));
         }

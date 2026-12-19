@@ -34,6 +34,32 @@ int language_semantics() {
          "True|True|None|fallback"},
         {"{{ missing }}|{{ [1, none, true, 'x'] }}|{{ 12 ~ none }}", Json::object(),
          "|[1, None, True, 'x']|12None"},
+        // Tests accept one parenthesis-free argument; clause keywords after a test stay clauses.
+        {"{{ false is sameas false }}|{{ true is sameas false }}|{{ none is sameas none }}|"
+         "{{ missing is sameas false }}|{{ missing is not sameas false }}|"
+         "{{ flag is sameas true }}|{{ flag is not sameas true }}",
+         {{"flag", true}},
+         "True|False|True|False|True|True|False"},
+        {"{{ 9 is divisibleby 3 }}|{{ 'a' is eq 'a' }}|{{ 'a' if missing is defined else 'b' }}|"
+         "{{ missing is defined or 1 }}|{{ 'a' is eq 'a' and 'b' is eq 'c' }}|"
+         "{% if missing is not defined %}none{% endif %}",
+         Json::object(), "True|True|b|1|False|none"},
+        {"{% set ns=namespace(t=false,f=false) %}{% for m in members %}"
+         "{% set ns.t = ns.t or m.defer_loading is not sameas false %}"
+         "{% set ns.f = ns.f or m.defer_loading is sameas false %}{% endfor %}{{ ns.t }}|{{ ns.f }}",
+         {{"members", Json::array({Json::object({{"defer_loading", false}}), Json::object()})}},
+         "True|True"},
+        // unique keeps first occurrences, compares case-insensitively unless told otherwise.
+        {"{{ ['b','a','B','a','é','É']|unique|list|tojson }}|"
+         "{{ ['b','a','B','a']|unique(case_sensitive=true)|list|tojson }}|"
+         "{{ ['b','a','B','a']|unique(case_sensitive=true)|sort(case_sensitive=true)|join(',') }}|"
+         "{{ [1,2,1,'1']|unique|length }}",
+         Json::object(), "[\"b\", \"a\", \"é\"]|[\"b\", \"a\", \"B\"]|B,a,b|3"},
+        {"{{ items|unique(attribute='k')|map(attribute='v')|join(',') }}",
+         {{"items", Json::array({Json::object({{"k", "x"}, {"v", 1}}),
+                                 Json::object({{"k", "X"}, {"v", 2}}),
+                                 Json::object({{"k", "y"}, {"v", 3}})})}},
+         "1,3"},
         {"{{ text|length }}|{{ text[-1] }}|{{ text[::-1] }}|{{ text[:-1:-1] }}|{{ text[99:] }}",
          {{"text", "北京🌏"}},
          "3|🌏|🌏京北||"},
