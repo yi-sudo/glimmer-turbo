@@ -211,4 +211,29 @@ void capture_logits_final(const Tensor& final, std::int32_t rows, CudaExecutionV
     d->arrays.clear();
 }
 
+void draft_capture(const char* name, const Tensor& value, CudaExecutionView execution) {
+    static const char* directory = std::getenv("NINFER_GLIMMER_DRAFT_DUMP");
+    if (!directory || !*directory) return;
+    static std::mutex mutex;
+    static std::set<std::string> seen;
+    std::lock_guard lock(mutex);
+    if (!seen.insert(name).second) return;
+    CUDA_CHECK(cudaStreamSynchronize(execution.stream()));
+    const auto count = value.numel();
+    const std::string base = std::string(directory) + "/" + name;
+    if (value.dtype == DType::I32) {
+        std::vector<std::int32_t> out(static_cast<std::size_t>(count));
+        CUDA_CHECK(cudaMemcpy(out.data(), value.data, count * sizeof(std::int32_t),
+                              cudaMemcpyDeviceToHost));
+        std::ofstream(base + ".i32", std::ios::binary)
+            .write(reinterpret_cast<const char*>(out.data()), count * sizeof(std::int32_t));
+    } else {
+        const auto out = to_host_floats(value, count);
+        std::ofstream(base + ".f32", std::ios::binary)
+            .write(reinterpret_cast<const char*>(out.data()), count * sizeof(float));
+    }
+    std::ofstream(base + ".shape") << value.ne[0] << ' ' << value.ne[1] << ' ' << value.ne[2] << ' '
+                                   << value.ne[3] << '\n';
+}
+
 } // namespace ninfer::models::glimmer::execution::debug

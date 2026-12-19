@@ -1,4 +1,5 @@
 #include "models/glimmer/execution/draft.h"
+#include "models/glimmer/execution/debug_dump.h"
 #include "models/glimmer/execution/linear.h"
 #include <cmath>
 #include "models/glimmer/execution/workspace.h"
@@ -30,6 +31,7 @@
 
 #include <cstddef>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace ninfer::models::glimmer::execution {
@@ -314,6 +316,9 @@ void propose_dflash2_batch(DraftExecutionView& execution, const DraftInputs& inp
         Tensor residual = work.alloc(DType::BF16, {dimension(target.hidden_size), width, batch});
         Tensor flat_residual = residual.view({dimension(target.hidden_size), columns});
         draft_embedding(execution, ids.view({columns}), flat_residual);
+        debug::draft_capture("block_ids", ids, cuda);
+        debug::draft_capture("block_positions", positions, cuda);
+        debug::draft_capture("embedding", residual, cuda);
         for (std::size_t layer_index = 0; layer_index < weights.layers.size(); ++layer_index) {
             const auto& layer = weights.layers[layer_index];
             nvtx::ScopedRange layer_range(nvtx::Name::DFlashLayer, nvtx::Category::DFlash,
@@ -356,6 +361,8 @@ void propose_dflash2_batch(DraftExecutionView& execution, const DraftInputs& inp
                 finish_dynamic_branch(execution, intermediate, layer.mlp.down, *layer.mlp_conv,
                                       branch.finish_delta, residual);
             }
+            const std::string label = "L" + std::to_string(layer_index) + ".resid";
+            debug::draft_capture(label.c_str(), residual, cuda);
         }
         Tensor hidden = work.alloc(DType::BF16, {dimension(target.hidden_size), mask_columns});
         ops::rmsnorm_pack_tail(residual, weights.final_norm, config.rms_norm_eps, hidden, cuda);
@@ -382,6 +389,10 @@ void propose_dflash2_batch(DraftExecutionView& execution, const DraftInputs& inp
         Tensor projected =
             work.alloc(DType::BF16, {dimension(config.dflash2->selector_rank), mask_columns});
         project(hidden, weights.selector->hidden_projection, projected, work, cuda);
+        debug::draft_capture("final_hidden", hidden, cuda);
+        debug::draft_capture("candidate_ids", candidates, cuda);
+        debug::draft_capture("candidate_scores", scores, cuda);
+        debug::draft_capture("hidden_proj", projected, cuda);
         Tensor drafts     = outputs.drafts;
         Tensor proposal_q = outputs.proposal_q;
         ops::candidate_selector_path(
@@ -390,6 +401,7 @@ void propose_dflash2_batch(DraftExecutionView& execution, const DraftInputs& inp
             weights.selector->predecessor_codebook, weights.selector->successor_codebook,
             dimension(execution.parameters.profile->public_tokens), frontiers, inputs.sampling,
             drafts, proposal_q, outputs.confidences, inputs.live_rows, work, cuda);
+        debug::draft_capture("proposed_tokens", drafts, cuda);
     }
 }
 
@@ -593,6 +605,8 @@ void draft_append_context(DraftExecutionView execution, const Tensor& features,
                           ops::KVCacheAppendPrefixExecutionEnvelope envelope) {
     if (!execution.parameters.draft) throw std::logic_error("draft parameters are unavailable");
     auto scope = execution.work.scope();
+    debug::draft_capture("context_features", features, execution.cuda);
+    debug::draft_capture("context_positions", positions, execution.cuda);
     append_context_impl(execution, features, positions, counts, offsets, table_rows, envelope);
 }
 
@@ -631,6 +645,8 @@ void draft_append_context(DraftExecutionView execution, const Tensor& features,
         throw std::invalid_argument("DFlash packed local indices are invalid");
     }
     auto scope = execution.work.scope();
+    debug::draft_capture("context_features", features, execution.cuda);
+    debug::draft_capture("context_positions", positions, execution.cuda);
     if (config.dflash2) {
         Tensor input           = features;
         Tensor local_positions = positions;

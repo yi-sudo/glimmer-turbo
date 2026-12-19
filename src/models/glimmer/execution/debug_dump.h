@@ -34,6 +34,11 @@ void capture(const char* name, const Tensor& value, const Tensor& positions,
 void capture_logits_raw(const Tensor& raw, std::int32_t rows, CudaExecutionView execution);
 void capture_logits_final(const Tensor& final, std::int32_t rows, CudaExecutionView execution);
 
+// Test-only drafter dump: when NINFER_GLIMMER_DRAFT_DUMP names a directory, the first value seen
+// under each name is synchronized and written as <dir>/<name>.<f32|i32> (BF16 widened to FP32)
+// with its shape in <name>.shape. Use eager execution (no CUDA graph). Off: one cheap check.
+void draft_capture(const char* name, const Tensor& value, CudaExecutionView execution);
+
 // Layer branches are dumped for layers [0, kBranchLayers).
 inline constexpr std::uint32_t kBranchLayers = 4;
 

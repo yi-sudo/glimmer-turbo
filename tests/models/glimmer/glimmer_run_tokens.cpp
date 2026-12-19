@@ -68,7 +68,21 @@ std::string result_json(std::size_t r, const std::string& file,
         << ",\"prompt_wall_s\":" << t.prompt_wall_seconds
         << ",\"generation_wall_s\":" << t.generation_wall_seconds << ",\"wall_s\":" << wall
         << ",\"submit_at\":" << submit_at << ",\"done_at\":" << done_at
-        << ",\"finish\":" << static_cast<int>(result.finish_reason) << ",\"ids\":[";
+        << ",\"finish\":" << static_cast<int>(result.finish_reason);
+    const auto& spec = result.stats.speculative;
+    if (spec.enabled) {
+        out << ",\"spec_rounds\":" << spec.rounds << ",\"spec_drafted\":" << spec.drafted_tokens
+            << ",\"spec_accepted\":" << spec.accepted_tokens
+            << ",\"spec_bypass\":" << spec.bypass_steps
+            << ",\"spec_fallback\":" << spec.fallback_steps << ",\"spec_accepted_per_position\":[";
+        for (std::size_t i = 0; i < spec.accepted_per_position.size(); ++i)
+            out << (i ? "," : "") << spec.accepted_per_position[i];
+        out << "],\"spec_attempted_per_position\":[";
+        for (std::size_t i = 0; i < spec.attempted_per_position.size(); ++i)
+            out << (i ? "," : "") << spec.attempted_per_position[i];
+        out << "]";
+    }
+    out << ",\"ids\":[";
     for (std::size_t i = 0; i < result.generated_token_ids.size(); ++i)
         out << (i ? "," : "") << result.generated_token_ids[i];
     out << "]}";
