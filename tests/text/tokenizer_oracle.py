@@ -27,7 +27,23 @@ def byte_alphabet():
     }
 
 
-def synthetic_resource(nfc, pattern, ignore_merges):
+def bos_template(mark_id):
+    # Shape of Muse Glimmer's post_processor: BOS before one sequence, nothing for pairs.
+    mark = {"id": "<mark>", "type_id": 0}
+    return {
+        "type": "TemplateProcessing",
+        "single": [{"SpecialToken": mark}, {"Sequence": {"id": "A", "type_id": 0}}],
+        "pair": [
+            {"Sequence": {"id": "A", "type_id": 0}},
+            {"Sequence": {"id": "B", "type_id": 1}},
+        ],
+        "special_tokens": {
+            "<mark>": {"id": "<mark>", "ids": [mark_id], "tokens": ["<mark>"]}
+        },
+    }
+
+
+def synthetic_resource(nfc, pattern, ignore_merges, template=False):
     vocab = {symbol: value for value, symbol in byte_alphabet().items()}
     for word in ("ab", "bc", "abc", "12", "123", "45", "456"):
         vocab[word] = len(vocab)
@@ -72,7 +88,7 @@ def synthetic_resource(nfc, pattern, ignore_merges):
                 },
             ],
         },
-        post_processor=None,
+        post_processor=bos_template(len(vocab)) if template else None,
         decoder={
             "type": "ByteLevel",
             "add_prefix_space": False,
@@ -106,7 +122,7 @@ def synthetic_resource(nfc, pattern, ignore_merges):
 class Reference:
     def __init__(self, source):
         self.backend = Tokenizer.from_str(json.dumps(source, ensure_ascii=False))
-        ordinary = dict(source, added_tokens=[])
+        ordinary = dict(source, added_tokens=[], post_processor=None)
         self.ordinary = Tokenizer.from_str(json.dumps(ordinary, ensure_ascii=False))
         alphabet = {symbol: value for value, symbol in byte_alphabet().items()}
         self.bytes = {
@@ -404,15 +420,16 @@ def main():
     temp_root = ROOT / ".agent-tmp" / "tokenizer-oracle"
     temp_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=temp_root) as directory:
-        for label, nfc, pattern in (
-            ("qwen", True, QWEN_SPLIT),
-            ("glm", False, GLM_SPLIT),
-            ("o200k", False, O200K_SPLIT),
+        for label, nfc, pattern, template in (
+            ("qwen", True, QWEN_SPLIT, False),
+            ("glm", False, GLM_SPLIT, False),
+            ("o200k", False, O200K_SPLIT, False),
+            ("o200k-bos-template", False, O200K_SPLIT, True),
         ):
             for ignore in (False, True):
                 root = Path(directory) / f"{label}-ignore-{ignore}"
                 root.mkdir()
-                source = synthetic_resource(nfc, pattern, ignore)
+                source = synthetic_resource(nfc, pattern, ignore, template)
                 stored = dict(source)
                 config = {}
                 if nfc:

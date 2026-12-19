@@ -79,7 +79,23 @@ BpePipeline parse_pipeline(const Json& root, const Json& model) {
     }
     require(root.contains("decoder") && type(root["decoder"], "ByteLevel"), "decoder");
     if (root.contains("post_processor") && !root["post_processor"].is_null()) {
-        require(type(root["post_processor"], "ByteLevel"), "post_processor");
+        const auto& post = root["post_processor"];
+        // A BOS-prepending TemplateProcessing is accepted and ignored: chat templates emit the
+        // BOS token themselves and prompts are always encoded without special-token insertion.
+        const auto bos_template = [&] {
+            if (!type(post, "TemplateProcessing") || !post.contains("single") ||
+                !post["single"].is_array() || post["single"].size() != 2) {
+                return false;
+            }
+            const auto& special  = post["single"][0];
+            const auto& sequence = post["single"][1];
+            return special.is_object() && special.contains("SpecialToken") &&
+                   special["SpecialToken"].is_object() &&
+                   special["SpecialToken"].contains("id") && sequence.is_object() &&
+                   sequence.contains("Sequence") && sequence["Sequence"].is_object() &&
+                   sequence["Sequence"].value("id", std::string{}) == "A";
+        }();
+        require(type(post, "ByteLevel") || bos_template, "post_processor");
     }
     if (model.contains("dropout") && !model["dropout"].is_null()) {
         require(model["dropout"].is_number() && model["dropout"] == 0, "model.dropout");
