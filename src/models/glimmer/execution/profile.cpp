@@ -41,10 +41,12 @@ public:
         return qwen::describe_vision(weights, [&](WeightId id) { return plan_.input(id); });
     }
 
+    // The drafter's NVFP4 matrices are nvfp4_mul like the text ones and run through the same
+    // divisor view (see as_divisor_nvfp4); Q8/BF16 drafter matrices are unchanged.
     DraftProfile draft(const dflash::Weights& w) const {
         DraftProfile out;
-        out.feature_projection = linear(w.feature_projection);
-        out.output_head        = linear(w.output_head_use);
+        out.feature_projection = as_divisor_nvfp4(linear(w.feature_projection));
+        out.output_head        = as_divisor_nvfp4(linear(w.output_head_use));
         const auto& config     = *plan_.config().draft;
         if (config.dflash2) {
             const auto key              = linear(w.layers.front().attention.context_key);
@@ -58,7 +60,10 @@ public:
                 config.rope_theta};
         }
         for (const auto& layer : w.layers) {
-            out.layers.push_back({linear(layer.attention.output), dense(layer.mlp)});
+            auto mlp     = dense(layer.mlp);
+            mlp.gate_up  = as_divisor_nvfp4(mlp.gate_up);
+            mlp.down     = as_divisor_nvfp4(mlp.down);
+            out.layers.push_back({as_divisor_nvfp4(linear(layer.attention.output)), mlp});
         }
         if (w.selector) out.selector = SelectorProfile{linear(w.selector->hidden_projection)};
         return out;

@@ -35,6 +35,19 @@
 namespace ninfer::models::glimmer::execution {
 namespace {
 
+// The drafter embeds with the target table without embed_norm. The table stores the checkpoint's
+// E2M1 x E4M3 products; its per-tensor multiplier (token_embedding_multiplier) is applied here,
+// so the drafter sees the checkpoint's dequantized embedding.
+void draft_embedding(const DraftExecutionView& execution, const Tensor& ids, Tensor& out) {
+    const auto multiplier =
+        static_cast<float>(execution.parameters.profile->config.text.token_embedding_multiplier);
+    if (multiplier == 1.0F)
+        ops::embedding(ids, execution.parameters.text.token_embedding, out, execution.cuda);
+    else
+        ops::embedding_scaled(ids, execution.parameters.text.token_embedding, multiplier, out,
+                              execution.cuda);
+}
+
 void append_context_impl(DraftExecutionView& execution, const Tensor& features,
                          const Tensor& positions, const Tensor& commit_counts, const Tensor& lanes,
                          const Tensor& table_rows,
@@ -300,8 +313,7 @@ void propose_dflash2_batch(DraftExecutionView& execution, const DraftInputs& inp
                                   dimension(config.mask_token_id), ids, positions, cuda);
         Tensor residual = work.alloc(DType::BF16, {dimension(target.hidden_size), width, batch});
         Tensor flat_residual = residual.view({dimension(target.hidden_size), columns});
-        ops::embedding(ids.view({columns}), execution.parameters.text.token_embedding,
-                       flat_residual, cuda);
+        draft_embedding(execution, ids.view({columns}), flat_residual);
         for (std::size_t layer_index = 0; layer_index < weights.layers.size(); ++layer_index) {
             const auto& layer = weights.layers[layer_index];
             nvtx::ScopedRange layer_range(nvtx::Name::DFlashLayer, nvtx::Category::DFlash,
@@ -405,8 +417,7 @@ void propose_batch_impl(DraftExecutionView& execution, const DraftInputs& inputs
                                   dimension(config.mask_token_id), ids, positions, execution.cuda);
         Tensor residual =
             execution.work.alloc(DType::BF16, {dimension(target.hidden_size), columns});
-        ops::embedding(ids.view({columns}), execution.parameters.text.token_embedding, residual,
-                       execution.cuda);
+        draft_embedding(execution, ids.view({columns}), residual);
 
         for (int layer = 0; layer < dimension(config.num_hidden_layers); ++layer) {
             nvtx::ScopedRange layer_range(nvtx::Name::DFlashLayer, nvtx::Category::DFlash,

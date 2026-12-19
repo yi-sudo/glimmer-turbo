@@ -73,12 +73,14 @@ public:
         return {tensor(w.base_kernel), linear(w.kernel_projection)};
     }
 
+    // Drafter NVFP4 matrices are nvfp4_mul too: same divisor view as the text matrices (fused
+    // parents share one per-tensor multiplier). Q8/BF16 matrices pass through unchanged.
     DraftParameters draft(const dflash::Weights& w) const {
         DraftParameters out;
-        out.feature_projection = linear(w.feature_projection);
+        out.feature_projection = as_divisor_nvfp4(linear(w.feature_projection));
         out.context_norm       = tensor(w.context_norm);
         out.final_norm         = tensor(w.final_norm);
-        out.output_head        = linear(w.output_head_use);
+        out.output_head        = as_divisor_nvfp4(linear(w.output_head_use));
         out.layers.reserve(w.layers.size());
         for (std::size_t i = 0; i < w.layers.size(); ++i) {
             out.layers.push_back(
@@ -92,18 +94,22 @@ public:
                                  result.post_attention_norm = tensor(layer.post_attention_norm);
                                  const std::array inputs{model_.input(a.query), model_.input(a.key),
                                                          model_.input(a.value)};
-                                 result.query_key_value = ops::prepare_linear_weight(inputs);
+                                 result.query_key_value =
+                                     as_divisor_nvfp4(ops::prepare_linear_weight(inputs));
                                  const std::array rows{dimension(inputs[0].weight.shape[0]),
                                                        dimension(inputs[1].weight.shape[0]),
                                                        dimension(inputs[2].weight.shape[0])};
                                  (void)ops::linear_split_workspace_capacity_bytes(
                                      result.query_key_value, rows, 1, 1);
-                                 result.context_key   = linear(a.context_key);
-                                 result.context_value = linear(a.context_value);
+                                 result.context_key   = as_divisor_nvfp4(linear(a.context_key));
+                                 result.context_value =
+                                     as_divisor_nvfp4(linear(a.context_value));
                                  result.query_norm    = tensor(a.query_norm);
                                  result.key_norm      = tensor(a.key_norm);
-                                 result.output        = linear(a.output);
+                                 result.output        = as_divisor_nvfp4(linear(a.output));
                                  result.mlp           = dense(layer.mlp);
+                                 result.mlp.gate_up   = as_divisor_nvfp4(result.mlp.gate_up);
+                                 result.mlp.down      = as_divisor_nvfp4(result.mlp.down);
                                  if (layer.attention_conv) {
                                      result.attention_conv = convolution(*layer.attention_conv);
                                  }
