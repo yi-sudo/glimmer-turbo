@@ -79,22 +79,22 @@ void validate_attention_tensors(const Tensor& q, const Tensor& positions, const 
                                 AttentionHeadGeometry geometry, const ConstPagedKVLayerView& cache,
                                 ContextBucket bucket, float scale, const char* op, Device device) {
     detail::require_causal_geometry(geometry, op);
+    detail::require_causal_storage(geometry, cache.storage, op);
     if (q.dtype != DType::BF16 || out.dtype != DType::BF16) {
         throw std::invalid_argument(std::string(op) + ": q/out must be BF16");
     }
     if (positions.dtype != DType::I32) {
         throw std::invalid_argument(std::string(op) + ": positions must be I32");
     }
-    if (!std::isfinite(scale) || std::abs(scale - detail::kCausalExpectedScale) > 1.0e-6f) {
-        throw std::invalid_argument(std::string(op) + ": scale must be 1/sqrt(256)");
-    }
+    detail::require_causal_scale(geometry, scale, op);
+    const std::int32_t head_dim = geometry.head_dim;
     const std::int32_t q_heads  = geometry.query_heads;
     const std::int32_t kv_heads = geometry.kv_heads;
     const std::int32_t tokens   = q.ne[2];
     require_causal_extent(bucket, 1, tokens, false, op);
-    common::operand::shape(q, {detail::kCausalHeadDim, q_heads, tokens, 1}, op, "q");
+    common::operand::shape(q, {head_dim, q_heads, tokens, 1}, op, "q");
     common::operand::shape(positions, {tokens, 1, 1, 1}, op, "positions");
-    common::operand::shape(out, {detail::kCausalHeadDim, q_heads, tokens, 1}, op, "out");
+    common::operand::shape(out, {head_dim, q_heads, tokens, 1}, op, "out");
     common::operand::contiguous_nonnull(q, op, "q", device);
     common::operand::contiguous_nonnull(positions, op, "positions", device);
     common::operand::contiguous_nonnull(out, op, "out", device);
@@ -102,7 +102,7 @@ void validate_attention_tensors(const Tensor& q, const Tensor& positions, const 
     common::operand::shape(offsets, {offsets.ne[0], 1, 1, 1}, op, "block table");
     common::operand::contiguous_nonnull(offsets, op, "block table", device);
     detail::validate_causal_batch_cache(single_row_paged_kv_batch_view(cache), kv_heads, op,
-                                        device);
+                                        device, head_dim);
 }
 
 void validate_batched_attention_tensors(const Tensor& q, const Tensor& positions,
@@ -111,6 +111,7 @@ void validate_batched_attention_tensors(const Tensor& q, const Tensor& positions
                                         AttentionHeadGeometry geometry, ContextBucket bucket,
                                         float scale, const char* op, Device device) {
     detail::require_causal_geometry(geometry, op);
+    detail::require_causal_storage(geometry, cache.storage, op);
     if (q.dtype != DType::BF16 || out.dtype != DType::BF16) {
         throw std::invalid_argument(std::string(op) + ": q/out must be BF16");
     }
@@ -119,35 +120,40 @@ void validate_batched_attention_tensors(const Tensor& q, const Tensor& positions
         (masked && valid_columns.dtype != DType::I32)) {
         throw std::invalid_argument(std::string(op) + ": batch metadata must be I32");
     }
-    if (!std::isfinite(scale) || std::abs(scale - detail::kCausalExpectedScale) > 1.0e-6f) {
-        throw std::invalid_argument(std::string(op) + ": scale must be 1/sqrt(256)");
-    }
+    detail::require_causal_scale(geometry, scale, op);
+    const std::int32_t head_dim = geometry.head_dim;
     const std::int32_t q_heads  = geometry.query_heads;
     const std::int32_t kv_heads = geometry.kv_heads;
     const std::int32_t width    = q.ne[2];
     const std::int32_t batch    = q.ne[3];
     require_causal_extent(bucket, batch, width, masked, op);
-    common::operand::shape(q, {detail::kCausalHeadDim, q_heads, width, batch}, op, "q");
+    common::operand::shape(q, {head_dim, q_heads, width, batch}, op, "q");
     common::operand::shape(positions, {width, batch, 1, 1}, op, "positions");
     if (masked) { common::operand::shape(valid_columns, {batch, 1, 1, 1}, op, "valid columns"); }
     common::operand::shape(kv_table_rows, {batch, 1, 1, 1}, op, "KV table rows");
-    common::operand::shape(out, {detail::kCausalHeadDim, q_heads, width, batch}, op, "out");
+    common::operand::shape(out, {head_dim, q_heads, width, batch}, op, "out");
     common::operand::contiguous_nonnull(q, op, "q", device);
     common::operand::contiguous_nonnull(positions, op, "positions", device);
     if (masked) { common::operand::contiguous_nonnull(valid_columns, op, "valid columns", device); }
     common::operand::contiguous_nonnull(kv_table_rows, op, "KV table rows", device);
     common::operand::contiguous_nonnull(out, op, "out", device);
-    detail::validate_causal_batch_cache(cache, kv_heads, op, device);
+    detail::validate_causal_batch_cache(cache, kv_heads, op, device, head_dim);
+}
+
+bool compact_geometry(AttentionHeadGeometry geometry) {
+    return geometry.head_dim == detail::kCausalCompactHeadDim && geometry.query_heads == 32 &&
+           geometry.kv_heads == 2;
 }
 
 } // namespace
 
 namespace detail {
 
-CausalSliceGraphWords CausalSlicePlan::graph_words(int heads, int width, int batch) const {
+CausalSliceGraphWords CausalSlicePlan::graph_words(int heads, int width, int batch,
+                                                   int head_dim) const {
     CausalGraphWorkspaceLayout layout;
     if (partial_slots > 0)
-        (void)allocate_causal_partials(layout, heads, width, partial_slots, batch);
+        (void)allocate_causal_partials(layout, heads, width, partial_slots, batch, head_dim);
     return {std::uint64_t(route),
             std::uint64_t(query_tile),
             std::uint64_t(visible),
@@ -158,10 +164,31 @@ CausalSliceGraphWords CausalSlicePlan::graph_words(int heads, int width, int bat
 }
 
 void require_causal_geometry(AttentionHeadGeometry geometry, const char* op) {
-    if (!valid_attention_head_geometry(geometry) || geometry.head_dim != kCausalHeadDim ||
-        !((geometry.query_heads == 24 && geometry.kv_heads == 4) ||
-          (geometry.query_heads == 16 && geometry.kv_heads == 2))) {
+    const bool d256 = geometry.head_dim == kCausalHeadDim &&
+                      ((geometry.query_heads == 24 && geometry.kv_heads == 4) ||
+                       (geometry.query_heads == 16 && geometry.kv_heads == 2));
+    if (!valid_attention_head_geometry(geometry) || !(d256 || compact_geometry(geometry))) {
         throw std::invalid_argument(std::string(op) + ": unsupported head geometry");
+    }
+}
+
+void require_causal_storage(AttentionHeadGeometry geometry, KvCacheStorage storage,
+                            const char* op) {
+    if (compact_geometry(geometry) && storage != KvCacheStorage::BFloat16) {
+        throw std::invalid_argument(std::string(op) +
+                                    ": the D128 profile requires the BF16 KV cache");
+    }
+}
+
+void require_causal_scale(AttentionHeadGeometry geometry, float scale, const char* op) {
+    if (compact_geometry(geometry)) {
+        if (!std::isfinite(scale) || !(scale > 0.0f)) {
+            throw std::invalid_argument(std::string(op) + ": scale must be finite and positive");
+        }
+        return;
+    }
+    if (!std::isfinite(scale) || std::abs(scale - kCausalExpectedScale) > 1.0e-6f) {
+        throw std::invalid_argument(std::string(op) + ": scale must be 1/sqrt(256)");
     }
 }
 
@@ -171,15 +198,17 @@ int causal_rows_per_launch(int batch, int width) {
 }
 
 void validate_causal_batch_cache(const ConstPagedKVBatchLayerView& cache, std::int32_t kv_heads,
-                                 const char* op, Device device) {
+                                 const char* op, Device device, std::int32_t head_dim) {
     common::operand::device(cache.device(), device, op, "cache");
     PagedKVStorageLayout layout{};
     try {
-        layout = paged_kv_storage_layout(cache.storage, kCausalHeadDim);
+        if (head_dim != kCausalHeadDim && cache.storage != KvCacheStorage::BFloat16)
+            throw std::invalid_argument("compact causal cache");
+        layout = paged_kv_storage_layout(cache.storage, head_dim);
     } catch (const std::invalid_argument&) {
         throw std::invalid_argument(std::string(op) + ": invalid KV cache geometry or storage");
     }
-    if (cache.num_kv_heads != kv_heads || cache.head_dim != kCausalHeadDim) {
+    if (cache.num_kv_heads != kv_heads || cache.head_dim != head_dim) {
         throw std::invalid_argument(std::string(op) + ": invalid KV cache geometry or storage");
     }
 
@@ -215,6 +244,7 @@ void validate_causal_batch_cache(const ConstPagedKVBatchLayerView& cache, std::i
 
 CausalSlicePlan causal_slice_plan(AttentionHeadGeometry g, KvCacheStorage storage,
                                   ContextBucket bucket, int rows, int width, int sms, bool append) {
+    require_causal_storage(g, storage, "causal_softmax_attention");
     switch (storage) {
     case KvCacheStorage::BFloat16: {
         const auto plan = select_bf16_kv_causal_plan(g.query_heads, width, rows, bucket, sms);
@@ -260,6 +290,7 @@ OpGraphProfile causal_softmax_attention_graph_profile(AttentionHeadGeometry geom
                                                       bool append, bool masked) {
     constexpr const char* op = "causal_softmax_attention graph";
     detail::require_causal_geometry(geometry, op);
+    detail::require_causal_storage(geometry, cache_storage, op);
     require_causal_extent(bucket, batch_size, tokens, masked, op);
     if (multiprocessor_count <= 0 || (!append && (batch_size != 1 || masked))) {
         throw std::invalid_argument("causal_softmax_attention graph: invalid profile");
@@ -269,7 +300,7 @@ OpGraphProfile causal_softmax_attention_graph_profile(AttentionHeadGeometry geom
     const auto profile = [&](int slice_rows) {
         return detail::causal_slice_plan(geometry, cache_storage, bucket, slice_rows, tokens,
                                          multiprocessor_count, append)
-            .graph_words(geometry.query_heads, tokens, slice_rows);
+            .graph_words(geometry.query_heads, tokens, slice_rows, geometry.head_dim);
     };
     const auto full = profile(rows);
     const auto last = tail ? profile(tail) : detail::CausalSliceGraphWords{};
@@ -297,9 +328,10 @@ std::size_t causal_softmax_attention_workspace_capacity_bytes(
     std::int32_t batch_size, std::int32_t min_width, std::int32_t max_width,
     std::int32_t multiprocessor_count) {
     detail::require_causal_geometry(geometry, "causal_softmax_attention workspace");
+    detail::require_causal_storage(geometry, cache_storage, "causal_softmax_attention workspace");
     buckets.validate(ContextBucket::K256, "causal_softmax_attention workspace");
     const std::int32_t q_heads = geometry.query_heads;
-    (void)paged_kv_storage_layout(cache_storage, detail::kCausalHeadDim);
+    (void)paged_kv_storage_layout(cache_storage, geometry.head_dim);
     if (multiprocessor_count <= 0 || batch_size <= 0 || min_width <= 0 || max_width < min_width ||
         (batch_size > 1 && max_width > detail::kCausalMaximumVerify)) {
         throw std::invalid_argument(
@@ -360,8 +392,8 @@ void causal_softmax_attention(const Tensor& q, const Tensor& k, const Tensor& v,
     const std::int32_t width    = q.ne[2];
     const std::int32_t batch    = q.ne[3];
     const std::int32_t kv_heads = geometry.kv_heads;
-    common::operand::shape(k, {detail::kCausalHeadDim, kv_heads, width, batch}, op, "k");
-    common::operand::shape(v, {detail::kCausalHeadDim, kv_heads, width, batch}, op, "v");
+    common::operand::shape(k, {geometry.head_dim, kv_heads, width, batch}, op, "k");
+    common::operand::shape(v, {geometry.head_dim, kv_heads, width, batch}, op, "v");
     common::operand::contiguous_nonnull(k, op, "k", execution.device());
     common::operand::contiguous_nonnull(v, op, "v", execution.device());
 

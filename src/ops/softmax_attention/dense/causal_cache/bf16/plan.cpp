@@ -11,11 +11,11 @@ constexpr int kGroupedPrefillMaxWidth = 256;
 
 Bf16KvCausalPlan select_bf16_kv_causal_plan(int heads, int width, int batch, ContextBucket bucket,
                                             int multiprocessor_count) {
-    if (multiprocessor_count <= 0 || (heads != 24 && heads != 16) || width < 1 || batch < 1 ||
-        (batch > 1 && width > 16))
+    if (multiprocessor_count <= 0 || (heads != 24 && heads != 16 && heads != 32) || width < 1 ||
+        batch < 1 || (batch > 1 && width > 16))
         throw std::invalid_argument("BF16 attention: invalid plan inputs");
     ContextBucketRange{bucket}.validate(ContextBucket::K256, "causal_softmax_attention");
-    const int kv_heads = heads == 24 ? 4 : 2, group = heads / kv_heads;
+    const int kv_heads = bf16_kv_heads(heads), group = heads / kv_heads;
     const auto ceil_div = [](int a, int b) { return (a + b - 1) / b; };
     const int visible   = int(context_bucket_tokens(bucket));
     if (width > kGroupedPrefillMaxWidth) {
@@ -63,7 +63,8 @@ std::size_t bf16_kv_workspace_bytes(int heads, int batch, int min_width, int max
             select_bf16_kv_causal_plan(heads, width, batch, bucket, multiprocessor_count);
         if (plan.partition.capacity == 1) continue;
         WorkspaceLayoutBuilder layout;
-        (void)allocate_causal_partials(layout, heads, width, plan.partition.capacity, batch);
+        (void)allocate_causal_partials(layout, heads, width, plan.partition.capacity, batch,
+                                       bf16_kv_head_dim(heads));
         maximum = std::max(maximum, layout.peak_bytes(1));
     }
     return maximum;
@@ -71,6 +72,12 @@ std::size_t bf16_kv_workspace_bytes(int heads, int batch, int min_width, int max
 
 kv::PagedWriteInstance select_bf16_kv_write(int heads) {
     return heads == 4 ? kv::PagedWriteInstance::Copy128 : kv::PagedWriteInstance::Copy96;
+}
+
+int bf16_kv_heads(int query_heads) { return query_heads == 24 ? 4 : 2; }
+
+int bf16_kv_head_dim(int query_heads) {
+    return query_heads == 32 ? kCausalCompactHeadDim : kCausalHeadDim;
 }
 
 } // namespace ninfer::ops::detail

@@ -80,9 +80,10 @@ void packed_softmax_attention(const Tensor& q, const Tensor& k, const Tensor& v,
  * Append K/V for B independent rows and compute causal grouped-query attention.
  *
  * The registered profiles are [D,Hq,Hkv]=[256,24,4] (group 6) and [256,16,2] (group 8), with
- * scale=1/sqrt(256). q/out are contiguous BF16 [D,Hq,W,B], k/v are contiguous BF16
- * [D,Hkv,W,B], positions are contiguous device I32 [W,B], kv_table_rows is contiguous device I32
- * [B], and the cache is BF16, INT8-G64, FP8-E4M3FN-G128/UE8M0, NVFP4-G16, or K8V4. valid_columns is
+ * scale=1/sqrt(256) and any cache below, and [128,32,2] (group 16) with the BFloat16 cache and a
+ * caller-chosen finite positive scale. q/out are contiguous BF16 [D,Hq,W,B], k/v are contiguous
+ * BF16 [D,Hkv,W,B], positions are contiguous device I32 [W,B], kv_table_rows is contiguous device
+ * I32 [B], and the cache is BF16, INT8-G64, FP8-E4M3FN-G128/UE8M0, NVFP4-G16, or K8V4. valid_columns is
  * either contiguous device I32 [B] or an empty Tensor meaning every row has W live columns. This
  * dense/masked topology is chosen by the caller and never inferred by copying device metadata to
  * the host. B=1 accepts every positive W in the current prompt/decode domain; B>1 accepts
@@ -121,7 +122,8 @@ void causal_softmax_attention(const Tensor& q, const Tensor& k, const Tensor& v,
 /**
  * Read-only single-sequence causal attention over an already populated cache.
  *
- * q/out are contiguous BF16 [256,24|16,T], positions is contiguous sequential device I32 [T],
+ * q/out are contiguous BF16 [D,Hq,T] for a registered causal profile, positions is contiguous
+ * sequential device I32 [T],
  * and cache geometry, visible rows, scale, numerical semantics, bucket, alias, and workspace
  * rules are the same as causal_softmax_attention. The Op accepts no new K/V and leaves every cache
  * byte unchanged; out is completely overwritten.
@@ -197,7 +199,8 @@ void context_softmax_attention(const Tensor& q, const Tensor& query_k, const Ten
 
 
 /**
- * Packed causal append and attention. Q/out are BF16 [256,Hq,N], K/V are BF16 [256,Hkv,N].
+ * Packed causal append and attention for the registered causal profiles. Q/out are BF16
+ * [D,Hq,N], K/V are BF16 [D,Hkv,N].
  * positions is Device I32 [N], consecutive within each segment. Table rows are Device I32 [S].
  * The batch cache, per-segment context bucket and disjoint writes follow the append contract.
  */

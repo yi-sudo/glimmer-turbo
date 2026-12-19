@@ -9,6 +9,19 @@
 namespace ninfer::ops::detail {
 namespace {
 
+// Registered BF16 geometries, selected by query-head count (24/16 at D256, 32 at D128).
+template <class F>
+void with_bf16_geometry(int query_heads, F&& f) {
+    if (query_heads == 24)
+        f.template operator()<CausalD256H24Kv4>();
+    else if (query_heads == 16)
+        f.template operator()<CausalD256H16Kv2>();
+    else if (query_heads == 32)
+        f.template operator()<CausalD128H32Kv2>();
+    else
+        throw std::invalid_argument("BF16 causal attention: unsupported head geometry");
+}
+
 // Launch arguments are copied by CUDA both on the stream and during graph capture.
 template <class Entry>
 struct SegmentUpload {
@@ -43,7 +56,7 @@ void grouped(const CausalAttentionOperands& p, Bf16KvCacheView<Writable> cache, 
     const auto invoke = [&]<bool MultiBatch, bool Masked>() {
         launch_bf16_kv_grouped_mma<G, S, MultiBatch, Masked>(p, cache, input, plan.partition,
                                                              partial, stream);
-        launch_bf16_kv_merge<G, Bf16KvMergeSchedule<256>, MultiBatch, Masked>(
+        launch_bf16_kv_merge<G, Bf16KvMergeSchedule<G::kHeadDim>, MultiBatch, Masked>(
             p, cache, plan.partition, partial, stream);
     };
     if (p.batch == 1) {
@@ -87,10 +100,7 @@ void tiled(const CausalAttentionOperands& p, Bf16KvReadView cache, const Bf16KvC
                 G, typename Bf16KvInstanceTraits<Bf16KvInstance::Tiled64>::Schedule>(p, cache,
                                                                                      stream);
     };
-    if (p.query_heads == 24)
-        invoke.template operator()<CausalD256H24Kv4>();
-    else
-        invoke.template operator()<CausalD256H16Kv2>();
+    with_bf16_geometry(p.query_heads, invoke);
 }
 
 template <class Input, class Cache>
@@ -102,15 +112,14 @@ void execute_grouped(const Tensor& q, Input input, const Tensor& positions, floa
     CausalPartialStorage storage;
     if (plan.partition.capacity != 1)
         storage = allocate_causal_partials(workspace, plan.query_heads, plan.width,
-                                           plan.partition.capacity, plan.batch);
+                                           plan.partition.capacity, plan.batch, q.ne[0]);
     const auto p =
         make_causal_operands(q, positions, out, scale, int(context_bucket_tokens(plan.bucket)));
     const auto view    = bf16_kv_cache_view<Input::writes_cache>(cache, valid, rows);
     const auto partial = storage.view();
-    if (p.query_heads == 24)
-        grouped_instance<CausalD256H24Kv4>(p, view, input, plan, partial, stream);
-    else
-        grouped_instance<CausalD256H16Kv2>(p, view, input, plan, partial, stream);
+    with_bf16_geometry(p.query_heads, [&]<class G>() {
+        grouped_instance<G>(p, view, input, plan, partial, stream);
+    });
 }
 } // namespace
 
@@ -184,13 +193,10 @@ void launch_bf16_ragged_short(const CausalShortLaunch& launch) {
             throw std::logic_error("BF16 ragged short attention: invalid schedule");
         }
         const auto cache = bf16_kv_cache_view<false>(launch.cache, nullptr, &launch.table_rows);
-        launch_bf16_kv_merge<G, Bf16KvMergeSchedule<256>, true, false>(
+        launch_bf16_kv_merge<G, Bf16KvMergeSchedule<G::kHeadDim>, true, false>(
             p, cache, plan.partition, launch.partial, launch.stream, launch.metadata);
     };
-    if (p.query_heads == 24)
-        geometry.template operator()<CausalD256H24Kv4>();
-    else
-        geometry.template operator()<CausalD256H16Kv2>();
+    with_bf16_geometry(p.query_heads, geometry);
 }
 
 void launch_bf16_ragged_tiled(const CausalAttentionOperands& p, ConstPagedKVBatchLayerView cache,
@@ -201,10 +207,7 @@ void launch_bf16_ragged_tiled(const CausalAttentionOperands& p, ConstPagedKVBatc
         launch_bf16_kv_tiled_mma<G, Schedule>(p, bf16_kv_cache_view<false>(cache), stream,
                                               metadata);
     };
-    if (p.query_heads == 24)
-        invoke.template operator()<CausalD256H24Kv4>();
-    else
-        invoke.template operator()<CausalD256H16Kv2>();
+    with_bf16_geometry(p.query_heads, invoke);
 }
 
 void stage_causal_segments(std::span<const int> segments, int* device, cudaStream_t stream) {
