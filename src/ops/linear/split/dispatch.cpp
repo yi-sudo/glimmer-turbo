@@ -105,7 +105,8 @@ const SplitShape& select(ProjectionProfile weights, const auto& rows) {
     }
 #endif
     case QType::NVFP4: {
-        const std::array shapes{&kNvfp4SplitN14336K5120, &kNvfp4SplitN16384K5120};
+        const std::array shapes{&kNvfp4SplitN14336K5120, &kNvfp4SplitN16384K5120,
+                                &kNvfp4SplitN6144K6656};
         return match(shapes, weights, rows);
     }
     default:

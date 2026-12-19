@@ -50,6 +50,7 @@ extern const SplitShape kFp8SplitN14336K5120, kFp8SplitN16384K5120;
 extern const SplitShape kFp8SplitN14976K5120, kFp8SplitN2176K5120;
 extern const SplitShape kFp8SplitN9856K2048, kFp8SplitN1152K2048, kFp8SplitN12288K2048;
 extern const SplitShape kNvfp4SplitN14336K5120, kNvfp4SplitN16384K5120;
+extern const SplitShape kNvfp4SplitN6144K6656; // Glimmer DFlash-2 drafter q/k/v
 
 extern const SplitShape kMxfp8SplitN20480K1536;
 extern const SplitShape kFp8BlockBf16SplitN16384N4096K1536;
