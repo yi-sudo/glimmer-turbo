@@ -102,7 +102,7 @@ void RankProgramImpl::execute_decode_commit(std::uint32_t batch, std::uint32_t w
                                             const SectionRecorder& counts_section) {
     auto& frame     = resources.frame;
     const auto cuda = device.execution_view();
-    // GLIMMER-TODO(M1b): the fold commits verified sliding-window K/V (SwaVerifyRecords) and throws
+    // GLIMMER-TODO(M2): the fold commits verified sliding-window K/V (SwaVerifyRecords) and throws
     // until implemented.
     if (width > 1)
         resources.replay(width).fold.execute(frame.state_source_offsets.slice(0, 0, batch),

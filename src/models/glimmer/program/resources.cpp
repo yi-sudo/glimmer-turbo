@@ -29,7 +29,7 @@ ResourceLayout plan_resources(const ResourceSpec& spec) {
     ResourceLayout out;
     out.decoder      = plan_decoder_state(builder, spec.decoder);
     out.state_images = plan_state_image_layout(spec.state_images);
-    // GLIMMER-TODO(M1b): plan the verify-record device regions here (SwaVerifyRecordSpec::width).
+    // GLIMMER-TODO(M2): plan the verify-record device regions here (SwaVerifyRecordSpec::width).
     out.replay_records = spec.replay_records;
     if (spec.dflash) {
         const auto& draft = *spec.dflash;
