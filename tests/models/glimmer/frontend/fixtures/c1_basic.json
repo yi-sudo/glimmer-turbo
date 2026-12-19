@@ -1,0 +1,2 @@
+{"bos_token":"<|begin_of_text|>","eos_token":"<|end_of_text|>","add_generation_prompt":true,"reasoning_effort":"high","current_date":"2026-12-19",
+ "messages":[{"role":"system","content":"You are a helpful assistant."},{"role":"user","content":"What is 84 * 3 / 2?"}]}

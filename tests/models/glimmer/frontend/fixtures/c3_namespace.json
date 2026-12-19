@@ -1,0 +1,4 @@
+{"bos_token":"<|begin_of_text|>","add_generation_prompt":true,"current_date":"2026-12-19",
+ "tools":[{"type":"namespace","name":"fs","description":"File system","defer_loading":true,"tools":[{"name":"read","description":"read a file","parameters":{"type":"object","properties":{"path":{"type":"string"}}},"defer_loading":false},{"name":"write","description":"write"}]},
+          {"type":"function","function":{"name":"tool_search","description":"search tools","parameters":{"type":"object","properties":{"q":{"type":"string"}}}}}],
+ "messages":[{"role":"user","content":"hi"}]}

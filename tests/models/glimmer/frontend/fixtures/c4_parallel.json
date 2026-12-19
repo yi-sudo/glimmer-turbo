@@ -1,0 +1,9 @@
+{"bos_token":"<|begin_of_text|>","add_generation_prompt":false,"current_date":"2026-12-19",
+ "tools":[{"type":"function","function":{"name":"f","description":"d","parameters":{"type":"object","properties":{"a":{"type":"number"},"b":{"type":"array"}},"additionalProperties":false}}}],
+ "messages":[{"role":"system","content":"Use Reasoning effort: 5 always."},{"role":"user","content":"x"},
+  {"role":"assistant","content":"","tool_calls":[{"id":"1","function":{"name":"f","arguments":{"a":1.5,"b":[1,"x",null],"c":true,"d":null}}},{"id":"2","function":{"name":"f","arguments":{"a":0.1}}}]},
+  {"role":"tool","tool_call_id":"1","content":"r1"},{"role":"tool","name":"f","content":"r2"},
+  {"role":"assistant","reasoning_content":"only thinking"},
+  {"role":"assistant","content":"progress","recipient":"commentary"},
+  {"role":"assistant","content":"done"}],
+ "response_format":{"type":"json_schema","json_schema":{"name":"x","schema":{"type":"object","properties":{"ans":{"type":"string"}}}}}}

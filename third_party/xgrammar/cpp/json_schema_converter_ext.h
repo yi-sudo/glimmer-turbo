@@ -372,6 +372,7 @@ class GemmaToolCallingConverter : public JSONSchemaConverter {
 namespace converter_ext {
 
 XMLWrapper GetQwenXMLWrapper();
+XMLWrapper GetAtemXMLWrapper();
 XMLWrapper GetMiniMaxXMLWrapper();
 XMLWrapper GetDeepSeekXMLWrapper();
 XMLWrapper GetDeepSeekV41XMLWrapper();
