@@ -47,6 +47,7 @@ The built-in recipes are ordinary Python functions in
 | `qwen4_35b_a3b` / `qwen4_35b_a3b_a16` | Calibrated NVFP4 routed experts (`AllowA4` / `A16Only`), row-scaled FP8 linear/shared/vocabulary, NF4 PLE, Q4/Q5/Q6/Q8 Vision, Q4 full-vocab proposal head, optional Q8/BF16 DFlash2 | Optional DFlash2 companion (`--dflash-model`); offline W4A4 activation calibration via `qwen4_35b_a3b_a16` → calibrate |
 | `glm5next` | NVIDIA NVFP4 Main experts/dense MLP, Q8 KDA and MLA output/shared projections, block-FP8 MTP experts; BF16 Main head, embedding and Vision | None; NVIDIA checkpoint is the primary source |
 | `glm5next_fp4_local` | Native multiplier NVFP4/CSF, MXFP8 and block-FP8 with FP32 scales; retained floating-point parameters | None; NVIDIA FP4 Local checkpoint is the primary source |
+| `glimmer_1_5_nvfp4` | Native `nvfp4_mul` attention/MLP/Vision `fc1`/DFlash2 projections and a zero-padded `nvfp4_mul` head, native `mxfp8` Vision, exact BF16 embedding with a config multiplier; BF16 norms, biases and Vision adapter | `dflash2` companion (optional; `--source dflash2=PATH`) |
 | `inkling2` | Native `nvfp4_mul` (layers 0–19) and `mxfp8` (layers 20–23) routed MoE experts; BF16/FP32 backbone, PE-Lang Vision and 3-layer DSpark | None (`mtp.safetensors` from `--model` or `--source dspark=PATH`) |
 
 These names select conversion choices. Runtime execution is selected from the architecture,
@@ -220,6 +221,52 @@ promoting layers 0–19 to `AllowA4` W4A4 execution on RTX 5090. `--proposal` is
 DSpark runs with `--proposal-head full`. Start from the
 [Inkling-2-Mini deployment example](../examples/configs/rtx5090-inkling2-mini.toml); see the
 [Inkling2 architecture reference](maintainer/inkling2-model.md) for representation details.
+
+### Muse Glimmer 1.5
+
+`glimmer_1_5_nvfp4` converts Meta's ModelOpt `MIXED_PRECISION` serving package
+(`Muse-Glimmer-1.5-30B-NVFP4`, architecture `MuseGlimmerForConditionalGeneration`) and its
+DFlash-2 `-assistant` companion without requantizing anything:
+
+```bash
+python3 -m tools.convert \
+  --model /path/to/Muse-Glimmer-1.5-30B-NVFP4 \
+  --recipe glimmer_1_5_nvfp4 \
+  --source dflash2=/path/to/Muse-Glimmer-1.5-30B-NVFP4-assistant \
+  --components text,vision,dflash2 \
+  --name muse-glimmer-1.5-30b-nvfp4 \
+  --out models/muse_glimmer_1_5_30b/muse-glimmer-1.5-30b-nvfp4.ninfer
+```
+
+The result is about 19.8 GiB. `--device cpu` is enough: the conversion copies codes and scales
+and takes under a minute on a warm disk. Do not add `--proposal`: DFlash2 shares the full output head
+and Glimmer ships no other speculative backend.
+
+* Text attention (`q`, `k`, `v`, the separate output `gate`, `o`), Vision `fc1` and every
+  DFlash2 projection keep the published NVFP4 codes, E4M3 block scales and FP32
+  `weight_scale_2` as `nvfp4_mul` (`A16Only`). Text MLP `gate`, `up` and `down` also carry
+  the checkpoint's static `input_scale` as each Use's `activation_input_multiplier`
+  (`AllowA4`). Vision MXFP8 matrices keep their E4M3 codes and UE8M0 scales.
+* The package stores `weight_scale_2` with shape `(1,)` on some tensors and `()` on others, and
+  names the MXFP8 scales `weight_scale_inv`. `tools/convert/glimmer.py` handles both in
+  `GlimmerModelOptSource`, a subclass of the shared `ModelOptSource`, so the GLM and Inkling
+  importers are unchanged.
+* The token embedding is stored as exact BF16: each E2M1 × E4M3 product is representable, so only
+  the per-tensor FP32 multiplier is removed and written to the text configuration as
+  `token_embedding_multiplier`. The engine applies it before the weightless embedding norm, and
+  the DFlash2 drafter, which reads the embedding before that norm, applies the same factor.
+* The output head keeps its native NVFP4 words and gains 64 zero rows (202048 → 202112, a
+  multiple of 128). The configuration records both `vocab_size` (padded) and
+  `unpadded_vocab_size` (the sampling domain); the engine ignores the padded logits.
+* Weightless norms are stored as all-ones BF16 gains (`text/embed_norm`, the per-layer
+  `query_norm` and `key_norm`). The four per-layer decoder norms keep their raw weights; the
+  engine applies `1 + w`.
+* Attention weights are fused as `[query, key, gate, value]` (they share one
+  `weight_scale_2`), MLP `gate` and `up` as one parent. The DFlash2 `key`/`value`
+  and `context_key`/`context_value` bindings share storage, and the draft reuses the text
+  embedding and head bindings.
+* Tokenizer, chat template and processor files come from the primary checkpoint unchanged.
+  The Vision component is stored but is not read by engines that do not enable Vision.
 
 ## Conversion resources
 
