@@ -587,7 +587,7 @@ make_sequence_planner_impl(std::shared_ptr<const execution::ModelProfile> profil
         .capacity        = options.max_context,
         .max_concurrency = options.max_concurrency,
         .prefill_chunk =
-            std::min(options.prefill_chunk ? options.prefill_chunk : 1024U, options.max_context),
+            std::min(options.prefill_chunk ? options.prefill_chunk : kDefaultPrefillChunk, options.max_context),
         .draft_window               = options.speculative.draft_tokens,
         .speculative_backend        = options.speculative.backend,
         .length_policy              = options.speculative.length_policy,

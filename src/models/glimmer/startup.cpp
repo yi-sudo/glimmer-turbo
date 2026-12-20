@@ -1,6 +1,7 @@
 #include "models/glimmer/startup.h"
 #include "models/glimmer/execution/profile.h"
 #include "models/glimmer/measurement.h"
+#include "models/glimmer/planning.h"
 #include "core/platform.h"
 
 #include <algorithm>
@@ -33,7 +34,7 @@ Startup::plan(DeviceContext& device, const EngineOptions& options, WeightPlaceme
     if (placement != WeightPlacement::Resident) return {};
     auto trial = options;
     const auto chunk =
-        std::min(options.max_context, options.prefill_chunk ? options.prefill_chunk : 1024U);
+        std::min(options.max_context, options.prefill_chunk ? options.prefill_chunk : kDefaultPrefillChunk);
     trial.prefill_chunk          = chunk;
     const auto& policy           = options.context_capacity;
     constexpr bool shared_memory = NINFER_SHARED_PHYSICAL_MEMORY != 0;
