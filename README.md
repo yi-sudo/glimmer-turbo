@@ -1,8 +1,13 @@
-# Muse Glimmer 1.5 (30B), 63% faster than Meta's own serving stack, on one GPU
+# Muse Glimmer 1.5 (30B) at 2.3× the throughput of Meta's own serving stack, on one GPU
 
 Meta's 30B dense model on a native C++/CUDA engine: DFlash-2 speculative decoding, multi-request
 batching, prefix caching, OpenAI- and Anthropic-compatible HTTP APIs. Same weights as Meta's
-reference stack, at 1.6× the throughput with 8 concurrent requests.
+reference stack, at 1.7× the throughput with 8 concurrent requests and 2.3× with 16.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/throughput-dark.svg">
+  <img src="assets/throughput-light.svg" alt="Output tokens per second at 1, 4, 8 and 16 concurrent requests. This repository: 227, 708, 1,149, 1,833. Meta reference stack: 213, 507, 667, 794." width="880">
+</picture>
 
 ## The numbers
 
@@ -12,12 +17,17 @@ prompts on the same GPU.
 
 ### One RTX PRO 6000 Blackwell at 450 W, against Meta's reference stack
 
-| Concurrent requests | This repository (tok/s) | Meta reference: SGLang + DFlash-2 (tok/s) | Difference |
-|---|---|---|---|
-| 1 | 230 | 213 | +8% |
-| 4 | 715–730 | being measured | |
-| 8 | **1,133** | 694 | **+63%** |
-| 16 | **1,787** | being measured | |
+| Concurrent requests | This repository (tok/s) | Meta reference: SGLang + DFlash-2 (tok/s) | Difference | This repository at `low` effort (tok/s) |
+|---|---|---|---|---|
+| 1 | 227 | 213 | +6% | 393 |
+| 4 | 708 | 507 | +40% | 1,184 |
+| 8 | **1,149** | 667 | **+72%** | 1,969 |
+| 16 | **1,833** | 794 | **+131%** | **2,823** |
+
+The comparison columns run both stacks at the model's default reasoning effort (`xhigh`), measured
+in the same hour with no other job running on the GPU. The reference is SGLang built from Meta's
+pull request [sgl-project/sglang#59492](https://github.com/sgl-project/sglang/pull/59492) with
+DFlash-2 at its 16 draft tokens; it was not measured at `low`.
 
 ### One RTX 5090 (32 GB, stock 575 W power limit)
 

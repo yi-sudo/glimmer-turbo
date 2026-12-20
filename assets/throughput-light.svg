@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 420" width="880" height="420" role="img" aria-label="Bar chart of output tokens per second at 1, 4, 8 and 16 concurrent requests. This repository: 227, 708, 1,149, 1,833. Meta reference stack: 213, 507, 667, 794." font-family='system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif'>
+<title>Bar chart of output tokens per second at 1, 4, 8 and 16 concurrent requests. This repository: 227, 708, 1,149, 1,833. Meta reference stack: 213, 507, 667, 794.</title>
+<text x="0" y="24" font-size="20" font-weight="700" fill="#191919">2.3× the throughput of Meta's reference stack at 16 concurrent requests</text>
+<text x="0" y="46" font-size="13" fill="#666666">Muse Glimmer 1.5 (30B), one RTX PRO 6000 Blackwell at 450 W, same prompts, 5,000 output tokens per request</text>
+<rect x="0" y="62" width="12" height="12" rx="2" fill="#257de0"/><text x="18" y="73" font-size="13" fill="#191919">This repository</text>
+<rect x="146.5" y="62" width="12" height="12" rx="2" fill="#8f8f8f"/><text x="164.5" y="73" font-size="13" fill="#191919">Meta reference: SGLang + DFlash-2</text>
+<line x1="150.0" y1="96" x2="150.0" y2="372" stroke="#c2c2c2" stroke-width="1"/>
+<text x="150.0" y="388" font-size="12" text-anchor="middle" fill="#666666" style="font-variant-numeric: tabular-nums">0</text>
+<line x1="308.5" y1="96" x2="308.5" y2="372" stroke="#e7e7e7" stroke-width="1"/>
+<text x="308.5" y="388" font-size="12" text-anchor="middle" fill="#666666" style="font-variant-numeric: tabular-nums">500</text>
+<line x1="467.0" y1="96" x2="467.0" y2="372" stroke="#e7e7e7" stroke-width="1"/>
+<text x="467.0" y="388" font-size="12" text-anchor="middle" fill="#666666" style="font-variant-numeric: tabular-nums">1,000</text>
+<line x1="625.5" y1="96" x2="625.5" y2="372" stroke="#e7e7e7" stroke-width="1"/>
+<text x="625.5" y="388" font-size="12" text-anchor="middle" fill="#666666" style="font-variant-numeric: tabular-nums">1,500</text>
+<line x1="784.0" y1="96" x2="784.0" y2="372" stroke="#e7e7e7" stroke-width="1"/>
+<text x="784.0" y="388" font-size="12" text-anchor="middle" fill="#666666" style="font-variant-numeric: tabular-nums">2,000</text>
+<text x="467.0" y="408" font-size="12" text-anchor="middle" fill="#666666">Output tokens per second, all requests combined</text>
+<text x="136" y="123" font-size="14" font-weight="600" text-anchor="end" fill="#191919">1 request</text>
+<text x="136" y="141" font-size="13" text-anchor="end" fill="#666666">+6%</text>
+<path d="M150.0,104.0 H218.0 Q222.0,104.0 222.0,108.0 V122.0 Q222.0,126.0 218.0,126.0 H150.0 Z" fill="#257de0"/>
+<text x="230.0" y="120" font-size="14" font-weight="700" fill="#191919">227</text>
+<path d="M150.0,128.0 H213.5 Q217.5,128.0 217.5,132.0 V146.0 Q217.5,150.0 213.5,150.0 H150.0 Z" fill="#8f8f8f"/>
+<text x="225.5" y="144" font-size="13" fill="#666666">213</text>
+<text x="136" y="195" font-size="14" font-weight="600" text-anchor="end" fill="#191919">4 requests</text>
+<text x="136" y="213" font-size="13" text-anchor="end" fill="#666666">+40%</text>
+<path d="M150.0,176.0 H370.4 Q374.4,176.0 374.4,180.0 V194.0 Q374.4,198.0 370.4,198.0 H150.0 Z" fill="#257de0"/>
+<text x="382.4" y="192" font-size="14" font-weight="700" fill="#191919">708</text>
+<path d="M150.0,200.0 H306.7 Q310.7,200.0 310.7,204.0 V218.0 Q310.7,222.0 306.7,222.0 H150.0 Z" fill="#8f8f8f"/>
+<text x="318.7" y="216" font-size="13" fill="#666666">507</text>
+<text x="136" y="267" font-size="14" font-weight="600" text-anchor="end" fill="#191919">8 requests</text>
+<text x="136" y="285" font-size="13" text-anchor="end" fill="#666666">+72%</text>
+<path d="M150.0,248.0 H510.2 Q514.2,248.0 514.2,252.0 V266.0 Q514.2,270.0 510.2,270.0 H150.0 Z" fill="#257de0"/>
+<text x="522.2" y="264" font-size="14" font-weight="700" fill="#191919">1,149</text>
+<path d="M150.0,272.0 H357.4 Q361.4,272.0 361.4,276.0 V290.0 Q361.4,294.0 357.4,294.0 H150.0 Z" fill="#8f8f8f"/>
+<text x="369.4" y="288" font-size="13" fill="#666666">667</text>
+<text x="136" y="339" font-size="14" font-weight="600" text-anchor="end" fill="#191919">16 requests</text>
+<text x="136" y="357" font-size="13" text-anchor="end" fill="#666666">+131%</text>
+<path d="M150.0,320.0 H727.1 Q731.1,320.0 731.1,324.0 V338.0 Q731.1,342.0 727.1,342.0 H150.0 Z" fill="#257de0"/>
+<text x="739.1" y="336" font-size="14" font-weight="700" fill="#191919">1,833</text>
+<path d="M150.0,344.0 H397.7 Q401.7,344.0 401.7,348.0 V362.0 Q401.7,366.0 397.7,366.0 H150.0 Z" fill="#8f8f8f"/>
+<text x="409.7" y="360" font-size="13" fill="#666666">794</text>
+</svg>
