@@ -183,10 +183,29 @@ void narrow_block_routes() {
                             "narrow route changed proposal depth or missed the smallest width");
                     if (width < 8) {
                         auto invalid         = selected;
-                        invalid.head_columns = backend == Backend::DSpark ? 7 : width - 1;
+                        invalid.head_columns = backend == Backend::DSpark  ? 7
+                                               : backend == Backend::DFlash2 ? width
+                                                                             : width - 1;
                         rejects([&] { invalid.validate(backend, 7); });
                     }
                 }
+            }
+        }
+    }
+    // A narrowed DFlash-2 catalog drafts width - 1 columns per target width; others ignore it.
+    for (const auto backend : {Backend::DFlash, Backend::DFlash2, Backend::DSpark}) {
+        const std::vector widths{4U, 8U};
+        const DecodeGraphRoutes routes(batches, backend, 7, widths, true);
+        for (const auto shape : batches.graph_shapes()) {
+            for (auto depth = 1U; depth <= 7; ++depth) {
+                const auto selected = routes.select_route(shape, backend, depth);
+                selected.validate(backend, 7);
+                const auto width   = *std::ranges::upper_bound(widths, depth);
+                const auto columns = backend == Backend::DFlash ? 7 : width - 1;
+                require(selected.width == width && selected.head_columns == columns &&
+                            selected.covers(backend, depth) &&
+                            selected.verification_limit(backend) == width - 1,
+                        "narrowed DFlash-2 route lost its draft block width");
             }
         }
     }

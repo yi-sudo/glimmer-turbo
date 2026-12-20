@@ -89,7 +89,20 @@ void grouped_instance(const CausalAttentionOperands& p, Bf16KvCacheView<Writable
 }
 
 void tiled(const CausalAttentionOperands& p, Bf16KvReadView cache, const Bf16KvCausalPlan& plan,
-           cudaStream_t stream) {
+           MemoryArena& workspace, cudaStream_t stream) {
+    if (plan.instance == Bf16KvInstance::Prefill256) {
+        if (p.query_heads != 32)
+            throw std::logic_error("BF16 prefill route is registered for the D128 profile only");
+        auto scope = workspace.scope();
+        CausalPartialStorage storage;
+        if (plan.partition.capacity > 1)
+            storage = allocate_causal_partials(workspace, plan.query_heads, plan.width,
+                                               plan.partition.capacity, 1, p.head_dim);
+        launch_bf16_kv_prefill<CausalD128H32Kv2,
+                               Bf16KvInstanceTraits<Bf16KvInstance::Prefill256>::Schedule>(
+            p, cache, plan.partition.capacity, storage.view(), stream);
+        return;
+    }
     const auto invoke = [&]<class G>() {
         if (plan.instance == Bf16KvInstance::Tiled128)
             launch_bf16_kv_tiled_mma<
@@ -135,7 +148,8 @@ void bf16_kv_append_attention(const Tensor& q, const Tensor& k, const Tensor& v,
         kv::launch_paged_write(select_bf16_kv_write(k.ne[1]), k, v, positions, valid_columns,
                                table_rows, cache, stream);
         tiled(make_causal_operands(q, positions, out, scale, int(context_bucket_tokens(bucket))),
-              bf16_kv_cache_view<false>(cache, &valid_columns, &table_rows), plan, stream);
+              bf16_kv_cache_view<false>(cache, &valid_columns, &table_rows), plan, workspace,
+              stream);
     } else {
         execute_grouped(q,
                         CausalAppendInput{static_cast<const __nv_bfloat16*>(k.data),
@@ -154,7 +168,7 @@ void bf16_kv_cached_attention(const Tensor& q, const Tensor& positions, float sc
     const auto view = single_row_paged_kv_batch_view(cache);
     if (!plan.grouped()) {
         tiled(make_causal_operands(q, positions, out, scale, int(context_bucket_tokens(bucket))),
-              bf16_kv_cache_view<false>(view), plan, stream);
+              bf16_kv_cache_view<false>(view), plan, workspace, stream);
     } else {
         execute_grouped(q, CausalCachedInput{}, positions, scale, view, nullptr, nullptr, plan,
                         workspace, out, stream);

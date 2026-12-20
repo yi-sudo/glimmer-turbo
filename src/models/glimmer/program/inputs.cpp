@@ -281,8 +281,9 @@ void RankProgramImpl::initialize_decode(ComputeOperation& operation, const Decod
         operation.read_drafts_for_masks |= row.sampling.constrained && extents[i] != 0;
         bind_row(frame.host_ingress, i, row.binding);
         frame.host_ingress.anchors[i] = row.anchor;
+        // The drafted block spans the proposal columns of the route (a narrowed route drafts fewer).
         frame.host_ingress.proposal_valid_columns[i] =
-            extents[i] ? static_cast<int>(draft_window + 1) : 0;
+            extents[i] ? static_cast<int>(std::min(draft_window, route.head_columns) + 1) : 0;
         frame.host_ingress.proposal_live_rows[i] = extents[i] != 0;
         frame.host_ingress.sampling[i]           = sampling_config(row.binding, row.sampling, i);
         for (int axis = 0; axis < 3; ++axis)
