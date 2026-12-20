@@ -155,7 +155,7 @@ Every configuration key: [engine-docs/startup-configuration.md](engine-docs/star
   31,510 generated tokens: the sampled token falls outside the 20 most likely in 0.08% of
   positions (coding 0.01%, reasoning 0.03%, Chinese prose 0.14%, creative writing 0.20%), and
   coding and maths scores are unchanged.
-- Tested on one GPU model only.
+- Tested on two GPUs only: RTX PRO 6000 Blackwell (96 GB) and RTX 5090 (32 GB).
 - A dense 30B model reads all its weights at every step, so one request alone gets about
   230 tok/s. The throughput comes from running requests together.
 
