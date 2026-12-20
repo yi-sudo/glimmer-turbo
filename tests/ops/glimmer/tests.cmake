@@ -50,3 +50,11 @@ add_executable(glimmer_drafter_linear_topk_mid ${_g}/drafter_linear_topk_mid.cpp
 ninfer_test_includes(glimmer_drafter_linear_topk_mid)
 ninfer_op_oracle_options(glimmer_drafter_linear_topk_mid)
 target_link_libraries(glimmer_drafter_linear_topk_mid PRIVATE ninfer_ops ninfer_op_test_support)
+# K7: token-tile-sized W4A16 routes at DFlash-2 verification extents (q / gate, o, output head, top-k head).
+glimmer_linear(glimmer_linear_verify_tokens ${_g}/glimmer_linear_verify_tokens.cpp
+  ${_l}/projection/runner.cpp ${_l}/projection/output_scan.cu)
+glimmer_linear(glimmer_linear_row_independence_verify ${_g}/glimmer_linear_row_independence_verify.cpp)
+add_executable(glimmer_drafter_linear_topk_verify ${_g}/drafter_linear_topk_verify.cpp)
+ninfer_test_includes(glimmer_drafter_linear_topk_verify)
+ninfer_op_oracle_options(glimmer_drafter_linear_topk_verify)
+target_link_libraries(glimmer_drafter_linear_topk_verify PRIVATE ninfer_ops ninfer_op_test_support)
