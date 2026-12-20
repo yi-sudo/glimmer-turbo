@@ -636,6 +636,15 @@ public:
             return;
         }
         if (!b.call_in_message) {
+            // Cut off before a call started. While the body is still opening a call (Start or
+            // Invokes), everything buffered is an unfinished prefix of the markup: anything else
+            // was already published as content or failed while it was fed. It is the start of a
+            // tool call, neither content nor a malformed call, so drop it, as an interrupted
+            // call's arguments end without their closing tags.
+            if (interrupted && b.phase != Atem::Closed) {
+                b = {};
+                return;
+            }
             // Nothing was recognised: whitespace is dropped, anything else is content.
             if (!trim(b.raw).empty())
                 fall_back_to_content(s, ToolCallParseFallbackReason::MalformedStructure, events);
@@ -661,6 +670,10 @@ public:
             flush_body_text(s, events);
             break;
         case Route::Tool:
+            // A code point split by the cut cannot complete a markup prefix; it goes with it.
+            if (interrupted && !s.tool_body.call_in_message &&
+                (s.tool_body.phase == Atem::Start || s.tool_body.phase == Atem::Invokes))
+                s.utf8_pending.clear();
             if (!s.utf8_pending.empty()) {
                 s.utf8_pending.clear();
                 tool_feed(s, kUtf8Replacement, events);
