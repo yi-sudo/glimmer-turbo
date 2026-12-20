@@ -61,7 +61,8 @@ public:
             host.backend_frontiers[row]             = frontier;
             host.extents[row]                       = extent;
             host.valid_columns[row]                 = std::min(width, extent + 1);
-            host.proposal_valid_columns[row]        = extent ? frame.spec.draft_window + 1 : 0;
+            host.proposal_valid_columns[row] =
+                extent ? std::min(frame.spec.draft_window, route.head_columns) + 1 : 0;
             host.proposal_live_rows[row]            = extent != 0;
             host.main_table_rows[row]               = row;
             host.backend_table_rows[row]            = row;

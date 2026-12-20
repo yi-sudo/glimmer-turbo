@@ -15,7 +15,8 @@ std::uint32_t block_graph_columns(SpeculativeBackend backend, std::uint32_t widt
 } // namespace
 
 DecodeGraphRoutes::DecodeGraphRoutes(const BatchExecutionPlan& batches, SpeculativeBackend backend,
-                                     std::uint32_t k, std::span<const std::uint32_t> target_widths)
+                                     std::uint32_t k, std::span<const std::uint32_t> target_widths,
+                                     bool narrow_block_proposals)
     : backend_(backend) {
     if (k == UINT32_MAX) throw std::invalid_argument("invalid graph draft window");
     if (!target_widths.empty() &&
@@ -35,7 +36,9 @@ DecodeGraphRoutes::DecodeGraphRoutes(const BatchExecutionPlan& batches, Speculat
         } else if (k && backend != SpeculativeBackend::None) {
             if (target_widths.empty()) routes.push_back({shape, k + 1, 0, k, id++});
             for (const auto width : target_widths) {
-                const auto columns = block_graph_columns(backend, width, k);
+                const auto columns = narrow_block_proposals && backend == SpeculativeBackend::DFlash2
+                                         ? width - 1
+                                         : block_graph_columns(backend, width, k);
                 routes.push_back({shape, width, 0, columns, id++});
             }
         }
@@ -98,7 +101,9 @@ void RoundRoute::validate(SpeculativeBackend backend, std::uint32_t k) const {
     } else if ((backend != SpeculativeBackend::DFlash && backend != SpeculativeBackend::DFlash2 &&
                 backend != SpeculativeBackend::DSpark) ||
                mtp_steps ||
-               head_columns != (graph_entry ? block_graph_columns(backend, width, k) : width - 1)) {
+               head_columns != (graph_entry ? block_graph_columns(backend, width, k) : width - 1) &&
+                   !(graph_entry && backend == SpeculativeBackend::DFlash2 &&
+                     head_columns == width - 1)) {
         throw std::invalid_argument("invalid block proposal route");
     }
 }
