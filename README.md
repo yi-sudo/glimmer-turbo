@@ -12,8 +12,9 @@ reference stack, at 1.7× the throughput with 8 concurrent requests and 2.3× wi
 ## The numbers
 
 One RTX PRO 6000 Blackwell (96 GB), power-limited to 450 W. NVFP4 weights, DFlash-2 on,
-5,000 output tokens per request (thinking included), coding prompts. Both stacks ran the same
-prompts on the same GPU.
+5,000 output tokens per request (thinking included), coding prompts, temperature 0. Both stacks
+ran the same prompts on the same GPU. Reproduce a row with
+`python3 tools/bench/glimmer_throughput.py 8080 16 5000 run16` (add `low` for the last column).
 
 ### One RTX PRO 6000 Blackwell at 450 W, against Meta's reference stack
 
