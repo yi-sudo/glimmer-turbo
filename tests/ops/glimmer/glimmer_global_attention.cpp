@@ -523,6 +523,64 @@ int run_cached(int tokens, int history, std::uint32_t seed) {
            cache.verify(label + " cache unchanged", rows);
 }
 
+// Prefill chunking invariance: the same query rows computed in chunks of different widths (all on
+// the Prefill256 route, history not tile-aligned, split slices active) must give identical bits.
+// Every chunk here is wider than 256; narrower tails take the grouped kernels.
+int run_chunk_invariance(int history, int tokens, std::vector<int> chunks, std::uint32_t seed) {
+    auto execution = cuda_environment().context.execution_view();
+    std::vector<HostRow> rows;
+    rows.emplace_back(((history + tokens + kPage - 1) / kPage) * kPage + kPage, history + tokens,
+                      seed, 0.5f);
+    GCache cache(rows);
+    auto q = random_bf16(std::size_t(tokens) * kHq * kD, seed + 3, -.5f, .5f);
+    const float scale = float(1.0 / std::sqrt(128.0));
+    std::vector<double> reference(q.size());
+    oracle_rows(rows[0], q.data(), tokens, history, scale, reference.data());
+    const std::size_t row_elems = std::size_t(kHq) * kD;
+    int failures = 0;
+    std::vector<std::uint16_t> first;
+    for (const int chunk : chunks) {
+        std::vector<std::uint16_t> all(q.size());
+        for (int begin = 0; begin < tokens; begin += chunk) {
+            const int width = std::min(chunk, tokens - begin);
+            std::vector<std::uint16_t> qc(q.begin() + std::ptrdiff_t(begin * row_elems),
+                                          q.begin() + std::ptrdiff_t((begin + width) * row_elems));
+            std::vector<int> positions(width);
+            std::iota(positions.begin(), positions.end(), history + begin);
+            auto dq = to_device(qc), dp = to_device(positions);
+            GuardedDeviceBuffer dout(qc.size() * 2);
+            Tensor tq(dq.span(), DType::BF16, {kD, kHq, width}), tp(dp.span(), DType::I32, {width}),
+                tout(dout.span(), DType::BF16, {kD, kHq, width});
+            const auto bucket   = ops::select_context_bucket(history + begin + width);
+            const auto capacity = ops::causal_softmax_attention_workspace_capacity_bytes(
+                kGeometry, KvCacheStorage::BFloat16, bucket, 1, width, width,
+                execution.multiprocessor_count());
+            GuardedDeviceBuffer scratch(std::max<std::size_t>(capacity, 256));
+            scratch.fill(0x5a);
+            MemoryArena workspace(scratch.span());
+            ops::causal_softmax_attention_cached(tq, tp, kGeometry, scale, cache.single_view(0),
+                                                 bucket, workspace, tout, execution);
+            cuda_synchronize(execution.stream());
+            dout.copy_to_host(all.data() + begin * row_elems, qc.size() * 2);
+            failures += dout.verify_guards("chunk " + std::to_string(chunk) + " out") +
+                        scratch.verify_guards("chunk " + std::to_string(chunk) + " workspace");
+        }
+        const std::string label = "chunk invariance history=" + std::to_string(history) +
+                                  " T=" + std::to_string(tokens) + " chunk=" + std::to_string(chunk);
+        failures += compare_live(label, all, reference, std::vector<char>(tokens, 1), row_elems);
+        if (first.empty()) {
+            first = all;
+        } else {
+            std::size_t differing = 0;
+            for (std::size_t i = 0; i < all.size(); ++i) differing += all[i] != first[i];
+            std::printf("  %-64s %s (%zu differing elements vs chunk=%d)\n", label.c_str(),
+                        differing ? "FAIL" : "bit-identical", differing, chunks.front());
+            failures += differing != 0;
+        }
+    }
+    return failures;
+}
+
 // ---------------------------------------------------------------- kv_cache_append
 
 int run_append_single(int tokens, int first, std::uint32_t seed) {
@@ -770,6 +828,24 @@ int main(int argc, char** argv) {
            true},
           "long");
 
+    // Single-row prefill widths >= 512 take the compact Prefill256 route (split KV slices merged
+    // from FP32 partials when the plan asks for them); graph capture patches across buckets whose
+    // slice counts differ.
+    const auto K32 = ContextBucket::K32, K128 = ContextBucket::K128;
+    batch({"prefill T512 B1 ctx3000", 512, {{3000}}, {}, {K8}}, "prefill");
+    batch({"prefill T1024 B1 ctx0", 1024, {{0}}, {}, {K2}}, "prefill");
+    batch({"prefill T1024 B1 ctx20000 K32", 1024, {{20000}}, {}, {K32}}, "prefill");
+    batch({"prefill T700 B1 masked valid{450}", 700, {{5000}}, {{450}}, {K8}}, "prefill");
+    batch({"prefill T1024 B1 sharp scale=0.34", 1024, {{9000}}, {}, {K16}, false, {1.7f, 0.34f}},
+          "prefill");
+    batch({"graph T768 B1 prefill K2->K32->K128",
+           768,
+           {{100}, {20000}, {60000}},
+           {},
+           {K2, K32, K128},
+           true},
+          "graph");
+
     // Prefill: single request (batched overload via one ragged segment) and ragged batches.
     const auto ragged = [&](RaggedCase c) {
         const auto id = c.name;
@@ -793,6 +869,8 @@ int main(int argc, char** argv) {
               {{"suite", "attention"}, {"policy", "cached"}});
     suite.add("cached T1024", [] { return run_cached(1024, 1000, 23); },
               {{"suite", "attention"}, {"policy", "cached"}});
+    suite.add("chunk invariance", [] { return run_chunk_invariance(9000, 2688, {2048, 1024, 384, 300}, 24); },
+              {{"suite", "attention"}, {"policy", "prefill"}});
 
     const auto append = [&](std::string id, std::function<int()> run) {
         suite.add(id, std::move(run), {{"suite", "append"}});

@@ -2,11 +2,18 @@
 #include "ops/softmax_attention/kernels/causal/operands.h"
 #include "ops/softmax_attention/kernels/causal/partition.h"
 #include <algorithm>
+#include <cstdint>
 #include <stdexcept>
 
 namespace ninfer::ops::detail {
 namespace {
 constexpr int kGroupedPrefillMaxWidth = 256;
+// Compact D128 profile: single-row widths above the grouped range take the Prefill256 route.
+constexpr int kCompactPrefillMinWidth = kGroupedPrefillMaxWidth + 1;
+// KV slices per long query tile. A constant (not a function of width or context) keeps every row's
+// arithmetic independent of the prefill chunk size. Four slices fill the 188-SM part at chunk 1024
+// (512 CTAs, 2.7 waves) and 2048; measured within 1-2% of the best per-shape count.
+constexpr int kCompactPrefillSplits = 4;
 } // namespace
 
 Bf16KvCausalPlan select_bf16_kv_causal_plan(int heads, int width, int batch, ContextBucket bucket,
@@ -20,6 +27,11 @@ Bf16KvCausalPlan select_bf16_kv_causal_plan(int heads, int width, int batch, Con
     const int kv_heads = bf16_kv_heads(heads), group = heads / kv_heads;
     const auto ceil_div = [](int a, int b) { return (a + b - 1) / b; };
     const int visible   = int(context_bucket_tokens(bucket));
+    if (heads == 32 && width >= kCompactPrefillMinWidth && batch == 1) {
+        Bf16KvPartition partition;
+        partition.capacity = visible >= kBf16KvPrefillSplitMinKeys ? kCompactPrefillSplits : 1;
+        return {Bf16KvInstance::Prefill256, partition, heads, width, batch, bucket};
+    }
     if (width > kGroupedPrefillMaxWidth) {
         const auto instance =
             heads == 16 && width >= 1024 && width % 128 == 0 && visible - width >= 8192
@@ -60,6 +72,18 @@ Bf16KvCausalPlan select_bf16_kv_causal_plan(int heads, int width, int batch, Con
 std::size_t bf16_kv_workspace_bytes(int heads, int batch, int min_width, int max_width,
                                     ContextBucket bucket, int multiprocessor_count) {
     std::size_t maximum = 0;
+    // Split prefill partials (compact profile, single row).
+    if (heads == 32 && batch == 1)
+        for (int width = std::max(min_width, kCompactPrefillMinWidth); width <= max_width;
+             ++width) {
+            const auto plan =
+                select_bf16_kv_causal_plan(heads, width, batch, bucket, multiprocessor_count);
+            if (plan.partition.capacity == 1) continue;
+            WorkspaceLayoutBuilder layout;
+            (void)allocate_causal_partials(layout, heads, width, plan.partition.capacity, batch,
+                                           bf16_kv_head_dim(heads));
+            maximum = std::max(maximum, layout.peak_bytes(1));
+        }
     for (int width = min_width; width <= std::min(max_width, kGroupedPrefillMaxWidth); ++width) {
         const auto plan =
             select_bf16_kv_causal_plan(heads, width, batch, bucket, multiprocessor_count);
