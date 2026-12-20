@@ -1,4 +1,5 @@
 #include "models/common/qwen/frontend/tool_call_parser.h"
+#include "models/glimmer/frontend/message_decoder.h"
 #include "serve/anthropic_messages.h"
 #include "serve/generation_service.h"
 #include "serve/openai_chat.h"
@@ -433,6 +434,193 @@ void protocol_terminal_states() {
                 "interrupted call entered executable response history");
     }
 }
+
+// Glimmer: an output limit anywhere in a tool turn, including inside an opening tag, reaches both
+// protocols as a normal truncated response in both streaming modes; a tag ended by the model
+// itself is still a contract violation (the HTTP layer's 500 / api_error).
+namespace gl = ninfer::models::glimmer;
+
+gl::FramingTokens glimmer_framing() {
+    gl::FramingTokens f;
+    f.start = 900; f.message = 901; f.eom = 902; f.eot = 903; f.end_of_text = 904; f.assistant = 905;
+    return f;
+}
+
+std::shared_ptr<const fi::ToolCallOutputContract> glimmer_tools(ToolChoice choice) {
+    const auto tool = [](std::string name) {
+        return Json{{"type", "function"},
+                    {"function",
+                     {{"name", name},
+                      {"parameters",
+                       {{"type", "object"},
+                        {"properties", {{"command", {{"type", "string"}}}}},
+                        {"required", {"command"}}}}}}}
+            .dump();
+    };
+    const std::vector<std::string> definitions{tool("Bash"), tool("Write")};
+    return fi::select_tool_call_contract(fi::build_tool_call_output_contract(definitions), choice);
+}
+
+struct GlimmerRun {
+    std::vector<OutputEvent> events;
+    std::vector<GeneratedToolCall> calls;
+    std::optional<models::frontend::ToolOutputError> error;
+};
+
+GlimmerRun run_glimmer(const std::string& wire, FinishReason reason, ToolChoice choice) {
+    const auto f = glimmer_framing();
+    gl::MessageDecoder decoder(f, gl::InitialState::Header, glimmer_tools(choice), 128, false, true);
+    GlimmerRun run;
+    const auto feed = [&](TokenId id, std::string_view bytes, bool special) {
+        decoder.begin_preview();
+        auto step = decoder.preview_token(id, bytes, special, false);
+        decoder.commit_preview();
+        run.events.insert(run.events.end(), step.events.begin(), step.events.end());
+    };
+    const std::pair<std::string_view, TokenId> markers[] = {
+        {"<|start|>", f.start}, {"<|message|>", f.message}, {"<|eom|>", f.eom}};
+    for (std::size_t i = 0; i < wire.size();) {
+        bool matched = false;
+        for (const auto& [text, id] : markers) {
+            if (wire.compare(i, text.size(), text) == 0) {
+                feed(id, text, true);
+                i += text.size();
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) feed(1, std::string_view(wire).substr(i++, 1), false);
+    }
+    decoder.begin_preview();
+    auto tail = decoder.preview_finish(reason);
+    decoder.commit_preview();
+    run.events.insert(run.events.end(), tail.begin(), tail.end());
+    run.calls = decoder.take_tool_calls();
+    run.error = decoder.error();
+    return run;
+}
+
+void glimmer_truncation_protocols() {
+    const std::string calls  = "<atem:function_calls>\n";
+    const std::string invoke = calls + "<atem:invoke name=\"";
+    const std::string bash   = " to=Bash<|message|>" + invoke + "Bash\">\n<atem:parameter name=\"command\">ls" +
+                             "</atem:parameter>\n</atem:invoke>\n</atem:function_calls>";
+    const std::string think = " to=self<|message|>List it.<|eom|><|start|>assistant to=commentary<|message|>"
+                              "Listing.<|eom|><|start|>assistant";
+    struct Point {
+        const char* label;
+        std::string wire;
+        std::size_t complete;
+        bool partial;
+    };
+    const std::vector<Point> points = {
+        {"inside the opening calls tag", " to=Bash<|message|><atem:function_ca", 0, false},
+        {"inside the invoke tag", " to=Bash<|message|>" + calls + "<atem:inv", 0, false},
+        {"inside the tool name", " to=Bash<|message|>" + invoke + "Ba", 0, false},
+        {"after reasoning and commentary", think + " to=Bash<|message|>" + invoke + "Ba", 0, false},
+        {"inside the arguments", " to=Bash<|message|>" + invoke + "Bash\">\n<atem:parameter name=\"command\">l", 0, true},
+        {"between two invokes", bash.substr(0, bash.size() - 22) + "<atem:invoke name=\"Wri", 1, false},
+        {"between two tool messages", bash + "<|eom|><|start|>assistant to=Write<|message|>" + calls + "<atem:in", 1, false},
+    };
+    for (const ToolChoice choice : {ToolChoice{}, ToolChoice{.mode = ToolChoiceMode::Required},
+                                    ToolChoice{.constraints = ToolConstraintMode::Automatic}}) {
+        for (const auto& point : points) {
+            const auto run = run_glimmer(point.wire, FinishReason::OutputLimit, choice);
+            require(!run.error, point.label);
+            require(run.calls.size() == point.complete + (point.partial ? 1 : 0),
+                    "Glimmer truncation changed the call count");
+            GenerationOutcome outcome;
+            outcome.finish_reason = FinishReason::OutputLimit;
+            outcome.tool_calls    = run.calls;
+            for (const auto& event : run.events)
+                if (const auto* delta = std::get_if<OutputDelta>(&event))
+                    (delta->channel == OutputChannel::Reasoning ? outcome.reasoning : outcome.text) += delta->text;
+            require(outcome.text.find("<atem") == std::string::npos &&
+                        outcome.reasoning.find("<atem") == std::string::npos,
+                    "truncated markup leaked into text");
+
+            // Anthropic, streaming: message_delta says max_tokens; only complete tool inputs parse.
+            AnthropicMessagesStream anthropic(make_anthropic_response_identity("req", "test"), 10);
+            std::vector<std::string> a{anthropic.start()};
+            const auto add = [](std::vector<std::string>& to, std::vector<std::string> more) {
+                to.insert(to.end(), more.begin(), more.end());
+            };
+            OpenAIChatStream chat(make_openai_chat_response_identity("test"), false);
+            std::vector<std::string> c{chat.start()};
+            for (const auto& event : run.events) {
+                if (const auto* delta = std::get_if<OutputDelta>(&event)) {
+                    if (delta->channel == OutputChannel::Reasoning) {
+                        add(a, anthropic.reasoning_delta(delta->text));
+                        c.push_back(chat.reasoning_delta(delta->text));
+                    } else {
+                        add(a, anthropic.content_delta(delta->text));
+                        c.push_back(chat.content_delta(delta->text));
+                    }
+                } else {
+                    add(a, deliver(anthropic, event));
+                    add(c, deliver(chat, event));
+                }
+            }
+            add(a, anthropic.finish(outcome));
+            add(c, chat.finish(outcome));
+            std::string stop;
+            bool message_stop = false;
+            for (const auto& wire : a) {
+                if (wire.empty()) continue;
+                const auto value = event_json(wire);
+                require(value["type"] != "error", "Anthropic stream reported an error");
+                if (value["type"] == "message_delta") stop = value["delta"]["stop_reason"];
+                if (value["type"] == "message_stop") message_stop = true;
+            }
+            require(stop == "max_tokens" && message_stop, "Anthropic stream hid the truncation");
+            // Anthropic, non-streaming.
+            const auto aggregate = Json::parse(
+                make_anthropic_messages_response(make_anthropic_response_identity("req", "test"), outcome));
+            std::size_t tool_blocks = 0;
+            for (const auto& block : aggregate["content"])
+                if (block["type"] == "tool_use") ++tool_blocks;
+            require(aggregate["stop_reason"] == "max_tokens" && tool_blocks == point.complete,
+                    "Anthropic aggregate fabricated or lost a tool call");
+            // OpenAI Chat, streaming and non-streaming.
+            std::string finish;
+            for (const auto& wire : c) {
+                if (wire.empty() || wire.find("[DONE]") != std::string::npos) continue;
+                const auto value = event_json(wire);
+                require(!value.contains("error"), "Chat stream reported an error");
+                if (!value["choices"].empty() && value["choices"][0]["finish_reason"].is_string())
+                    finish = value["choices"][0]["finish_reason"];
+            }
+            require(finish == "length", "Chat stream hid the truncation");
+            const auto chat_aggregate =
+                Json::parse(make_chat_completion_response(make_openai_chat_response_identity("test"), outcome));
+            const auto& message = chat_aggregate["choices"][0]["message"];
+            const std::size_t chat_calls =
+                message.contains("tool_calls") && message["tool_calls"].is_array() ? message["tool_calls"].size() : 0;
+            // Chat lists an interrupted call as published (its arguments end where the cut was),
+            // as it already did for a cut inside the arguments; a cut tag adds no call.
+            require(chat_aggregate["choices"][0]["finish_reason"] == "length" && chat_calls == run.calls.size(),
+                    "Chat aggregate fabricated or lost a tool call");
+        }
+    }
+    // Real disagreements keep failing: the model ending the turn inside the tag (constrained), or
+    // markup that is not a tool call at all, even when the output limit follows.
+    for (const auto& [wire, reason] :
+         {std::pair<std::string, FinishReason>{" to=Bash<|message|>" + calls + "<atem:inv", FinishReason::StopToken},
+          {" to=Bash<|message|>" + calls + "<atem:inv<|eom|><|start|>assistant to=user<|message|>x",
+           FinishReason::OutputLimit},
+          {" to=Bash<|message|>" + calls + "<bogus", FinishReason::OutputLimit}}) {
+        const auto run = run_glimmer(wire, reason, ToolChoice{});
+        require(run.error && run.error->kind == models::frontend::ToolOutputErrorKind::ContractViolation,
+                "a malformed Glimmer tool call stopped being a contract violation");
+        bool logic = false;
+        try {
+            std::rethrow_exception(run.error->exception());
+        } catch (const std::logic_error& error) {
+            logic = std::string(error.what()).find("tool constraint/decoder disagreement") == 0;
+        }
+        require(logic, "contract violation no longer surfaces as an internal error");
+    }
+}
 } // namespace
 
 int main() {
@@ -444,6 +632,7 @@ int main() {
         interruption_and_continuation();
         protocols();
         protocol_terminal_states();
+        glimmer_truncation_protocols();
         std::cout << "ok\n";
         return 0;
     } catch (const std::exception& error) {

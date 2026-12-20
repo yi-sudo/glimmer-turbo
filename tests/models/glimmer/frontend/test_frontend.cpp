@@ -27,7 +27,9 @@
 #include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <span>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -861,6 +863,128 @@ void test_decoder(Env& env) {
         require(closed.error.has_value(), "a tool message cut short by a stop token is an error");
     }
 
+    // Truncation at every point of a tool turn ends cleanly: complete calls stay complete, a call
+    // whose name is known is incomplete, and an unfinished opening tag yields no call, no content
+    // and no error, with or without the grammar and whatever the tool choice.
+    {
+        const std::string open  = "<atem:function_calls>\n<atem:invoke name=\"";
+        const std::string first = " to=get_weather<|message|>" + call_body("get_weather", param("city", "A"));
+        const std::string think = " to=self<|message|>Need the weather.<|eom|><|start|>assistant";
+        const std::string two_open =
+            "<atem:function_calls>\n<atem:invoke name=\"get_weather\">\n" + param("city", "A") +
+            "</atem:invoke>\n";
+        struct Point {
+            std::string label;
+            std::string wire;
+            std::size_t complete_calls;
+            bool partial_call; // a call with a known name was cut inside its body
+            std::string reasoning;
+        };
+        const std::vector<Point> points = {
+            {"inside the recipient header", " to=get_wea", 0, false, ""},
+            {"right after <|message|>", " to=get_weather<|message|>", 0, false, ""},
+            {"inside <atem:function_calls>", " to=get_weather<|message|><atem:function_ca", 0, false, ""},
+            {"after <atem:function_calls>", " to=get_weather<|message|><atem:function_calls>\n", 0, false, ""},
+            {"inside the invoke tag", " to=get_weather<|message|><atem:function_calls>\n<atem:inv", 0, false, ""},
+            {"inside the tool name", " to=get_weather<|message|>" + open + "get_wea", 0, false, ""},
+            {"inside an undeclared name", " to=get_weather<|message|>" + open + "nothing_s", 0, false, ""},
+            {"inside a multi-byte name", " to=get_weather<|message|>" + open + "get_\xe5\xa4", 0, false, ""},
+            {"before the invoke tag closes", " to=get_weather<|message|>" + open + "get_weather\"", 0, false, ""},
+            {"inside the parameter tag", " to=get_weather<|message|>" + open + "get_weather\">\n<atem:param", 0, true, ""},
+            {"inside the arguments", " to=get_weather<|message|>" + open + "get_weather\">\n" +
+                                         "<atem:parameter name=\"city\">Tai", 0, true, ""},
+            {"inside the closing tags", " to=get_weather<|message|>" + open + "get_weather\">\n" +
+                                            param("city", "A") + "</atem:inv", 0, true, ""},
+            {"after the invoke closes", " to=get_weather<|message|>" + two_open, 1, false, ""},
+            {"between two invokes", " to=get_weather<|message|>" + two_open + "<atem:invoke name=\"ad", 1, false, ""},
+            {"inside the closing calls tag", " to=get_weather<|message|>" + two_open + "</atem:function_c", 1, false, ""},
+            {"between two tool messages", first + "<|eom|><|start|>assistant to=ad", 1, false, ""},
+            {"opening the second tool message", first + "<|eom|><|start|>assistant to=add<|message|><atem:func", 1, false, ""},
+            {"inside the second tool name", first + "<|eom|><|start|>assistant to=add<|message|>" + open + "ad", 1, false, ""},
+            {"inside reasoning before a call", " to=self<|message|>Need the weather", 0, false, "Need the weather"},
+            {"after reasoning, opening the call", think + " to=get_weather<|message|>" + open + "get_w", 0, false,
+             "Need the weather."},
+        };
+        const auto serial = contract({weather_tool(), add_tool(false)}, {.parallel = false});
+        const std::vector<std::pair<std::string, std::shared_ptr<const models::qwen::frontend::ToolCallOutputContract>>>
+            contracts = {
+                {"auto (grammar)", both},
+                {"auto without grammar", contract({weather_tool(), add_tool(false)},
+                                                  {.constraints = ToolConstraintMode::Automatic})},
+                {"required", contract({weather_tool(), add_tool(false)}, {.mode = ToolChoiceMode::Required})},
+                {"named", contract({weather_tool(), add_tool(false)},
+                                   {.mode = ToolChoiceMode::Required,
+                                    .allowed_names = std::vector<std::string>{"get_weather", "add"}})},
+                {"strict tools", contract({weather_tool(), add_tool(true)},
+                                          {.constraints = ToolConstraintMode::Automatic})},
+            };
+        for (const auto& [name, tools] : contracts) {
+            for (const auto reason : {FinishReason::OutputLimit, FinishReason::ContextCapacity}) {
+                for (const auto& point : points) {
+                    const std::string what = name + ", cut " + point.label;
+                    const auto r = decode_all_splits(env, point.wire, tools, reason);
+                    require(!r.error, "no error: " + what);
+                    require(r.out.content.empty() && r.out.reasoning == point.reasoning,
+                            "no markup published as text: " + what + " c=" + r.out.content);
+                    const std::size_t expected = point.complete_calls + (point.partial_call ? 1 : 0);
+                    require(r.out.calls.size() == expected && r.taken == r.out.calls,
+                            "call count: " + what);
+                    for (std::size_t i = 0; i < r.out.calls.size(); ++i) {
+                        const bool complete = i < point.complete_calls;
+                        require(r.out.calls[i].status ==
+                                    (complete ? ToolCallStatus::Complete : ToolCallStatus::Incomplete),
+                                "call status: " + what);
+                        if (complete)
+                            require(Json::parse(r.out.calls[i].arguments_json) == Json::parse(R"({"city":"A"})"),
+                                    "complete call arguments: " + what);
+                    }
+                }
+            }
+        }
+        // parallel=false: the first call is complete; a second one cut while opening is dropped.
+        const auto s = decode_all_splits(env, first + "<|eom|><|start|>assistant to=add<|message|>" + open + "a",
+                                         serial, FinishReason::OutputLimit);
+        require(!s.error && s.out.calls.size() == 1 &&
+                    s.out.calls[0].status == ToolCallStatus::Complete,
+                "parallel=false: a second call cut while opening is not an error");
+    }
+
+    // The same prefixes are still errors when the model itself ends the turn or the message: only
+    // the output limit makes an unfinished tag a truncation.
+    {
+        const std::string tag = " to=get_weather<|message|><atem:function_calls>\n<atem:inv";
+        for (const auto& [suffix, reason] :
+             {std::pair<std::string, FinishReason>{"", FinishReason::StopToken},
+              {"<|eom|><|start|>assistant to=user<|message|>x", FinishReason::OutputLimit},
+              {"<|start|>assistant to=user<|message|>x", FinishReason::OutputLimit}}) {
+            const auto r = decode_all_splits(env, tag + suffix, both, reason);
+            require(r.error && r.error->kind == models::frontend::ToolOutputErrorKind::ContractViolation &&
+                        r.out.calls.empty(),
+                    "constrained: an unfinished tag ended by the model is a contract violation: " + suffix);
+            const auto loose_r = decode_all_splits(env, tag + suffix, loose, reason);
+            require(!loose_r.error && loose_r.out.content.starts_with("<atem:function_calls>") &&
+                        loose_r.diagnostics.fallback_reason == ToolCallParseFallbackReason::MalformedStructure,
+                    "unconstrained: an unfinished tag ended by the model stays content: " + suffix);
+        }
+        // Genuinely malformed markup fails as soon as it is seen, even if the output limit follows.
+        for (const std::string& bad : std::vector<std::string>{
+                 " to=get_weather<|message|><atem:function_calls>\n<bogus",
+                 " to=get_weather<|message|>just words",
+                 " to=get_weather<|message|><atem:function_calls>\n<atem:invoke name=\"nothing\">\n",
+                 " to=get_weather<|message|><atem:function_calls>\n<atem:invoke name=\"get_weather\">\nx"}) {
+            for (const auto reason : {FinishReason::OutputLimit, FinishReason::StopToken}) {
+                const auto r = decode_all_splits(env, bad, both, reason);
+                require(r.error && r.error->kind == models::frontend::ToolOutputErrorKind::ContractViolation,
+                        "malformed tool markup is still a contract violation: " + bad);
+            }
+        }
+        // A complete but empty calls block cut afterwards is not silently dropped either.
+        const auto empty = decode_all_splits(
+            env, " to=get_weather<|message|><atem:function_calls>\n</atem:function_calls>", both,
+            FinishReason::OutputLimit);
+        require(empty.error.has_value(), "an empty calls block is still a contract violation");
+    }
+
     // recovery: a header written without <|eom|><|start|>assistant
     {
         const auto r = decode_all_splits(env, " to=self<|message|>plan to=user<|message|>answer", nullptr);
@@ -1292,6 +1416,59 @@ void test_sessions(Env& env) {
         require(d.finish_reason == FinishReason::OutputLimit, "output limit");
         require(out.calls.size() == 1 && out.calls[0].status == ToolCallStatus::Incomplete,
                 "truncated call through the session is incomplete");
+    }
+
+    // Truncation inside an opening tool tag through the session, with the grammar on and off:
+    // every prefix is accepted by the grammar and ends as a clean output-limit finish.
+    {
+        const std::string open = " to=get_weather<|message|><atem:function_calls>\n<atem:invoke name=\"";
+        const std::string thought =
+            " to=self<|message|>Need the weather.<|eom|><|start|>assistant to=commentary<|message|>Checking."
+            "<|eom|><|start|>assistant";
+        const std::string done = " to=get_weather<|message|>" + call_body("get_weather", param("city", "A"));
+        for (const auto constraints : {ToolConstraintMode::Basic, ToolConstraintMode::Automatic}) {
+            for (const auto mode : {ToolChoiceMode::Auto, ToolChoiceMode::Required}) {
+                SessionSpec spec{.tools  = {weather_tool(), add_tool(false)},
+                                 .choice = {.mode = mode, .constraints = constraints}};
+                const auto prompt = prepare(env, spec);
+                for (const auto& [wire, calls, reasoning, content] :
+                     std::vector<std::tuple<std::string, std::size_t, std::string, std::string>>{
+                         {" to=get_weather<|message|><atem:function_calls>\n<atem:inv", 0, "", ""},
+                         {open + "get_wea", 0, "", ""},
+                         {thought + open + "get_w", 0, "Need the weather.", "Checking."},
+                         {done + "<|eom|><|start|>assistant to=add<|message|><atem:function_c", 1, "", ""},
+                         {done + "<|eom|><|start|>assistant to=add<|message|><atem:function_calls>\n<atem:invoke name=\"a",
+                          1, "", ""}}) {
+                    // Commentary is only checked where the grammar is known to allow it.
+                    if (mode == ToolChoiceMode::Required && !content.empty()) continue;
+                    const auto tokens = env.tokenizer().encode(wire);
+                    // The grammar must admit the prefix (it is what a constrained model can emit).
+                    if (constraints == ToolConstraintMode::Basic || mode == ToolChoiceMode::Required)
+                        require(grammar_accepts(env, prompt, spec, wire).prefix_ok,
+                                "grammar admits the truncated prefix: " + wire);
+                    for (const std::size_t chunk : {std::size_t(1), tokens.size()}) {
+                        auto session = make_session(env, prompt, spec);
+                        Collected out;
+                        runtime::OutputDecision d{};
+                        for (std::size_t at = 0; at < tokens.size(); at += chunk) {
+                            const auto n    = std::min(chunk, tokens.size() - at);
+                            const auto left = static_cast<std::uint32_t>(tokens.size() - at);
+                            d = session.preview_model(std::span(tokens).subspan(at, n), left,
+                                                      FinishReason::OutputLimit);
+                            out.append(session.commit_preview());
+                        }
+                        require(d.finish_reason == FinishReason::OutputLimit && !session.output_error(),
+                                "an opening tag cut by the output limit is not an error: " + wire);
+                        require(out.calls.size() == calls && out.reasoning == reasoning &&
+                                    out.content == content,
+                                "an opening tag cut by the output limit publishes nothing: " + wire +
+                                    " c=" + out.content);
+                        for (const auto& call : out.calls)
+                            require(call.status == ToolCallStatus::Complete, "earlier call stays complete");
+                    }
+                }
+            }
+        }
     }
 
     // Thinking budget: a control suffix is inserted once, closes the reasoning and is counted.
