@@ -22,7 +22,7 @@ bool plain_bf16(const Tensor& t, int rows, int tokens) {
 }
 
 bool nvfp4(const Weight& w, int n) {
-    return w.qtype == QType::NVFP4 && w.layout == QuantLayout::Contiguous && w.n == n &&
+    return w.qtype == QType::NVFP4 && w.layout == QuantLayout::BlockScaleK16M128x4 && w.n == n &&
            w.k == kHidden;
 }
 

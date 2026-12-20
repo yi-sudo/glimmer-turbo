@@ -3,6 +3,7 @@
 #include "ninfer/ops/linear.h"
 #include "ops/linear/weights.h"
 #include "ops/op_tester.h"
+#include "ops/common/quant/nvfp4.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -36,7 +37,9 @@ int main() {
         for (int t = 1; t <= 16; ++t) {
             std::vector<std::uint16_t> x(std::size_t(k) * t);
             for (auto& v : x) {
-                float f = normal(rng);
+                // Wide dynamic range so FP32 sums are inexact and any change of summation order
+                // shows up in the BF16 outputs.
+                float f = std::ldexp(normal(rng), int(rng() % 21) - 16);
                 std::uint32_t b;
                 std::memcpy(&b, &f, 4);
                 v = static_cast<std::uint16_t>((b + 0x7FFFu + ((b >> 16) & 1u)) >> 16);
@@ -56,8 +59,19 @@ int main() {
                 if (std::sscanf(dump, "%d,%d,%d", &dn, &dk, &dt) == 3 && dn == n && dk == k && dt == t) {
                     // FP64 reference (dequant * x) for every row at every column; report rows that
                     // are farther from it than 1/128 relative.
-                    std::printf("dequant size %zu need %zu\n", packed.dequant.size(), std::size_t(n) * k);
-                    if (packed.dequant.size() < std::size_t(n) * k) continue;
+                    // Decode the packed NVFP4 payload: codes low nibble first, E4M3 G16 scales in
+                    // the BlockScaleK16M128x4 plane, matrix divisor weight_scale.
+                    std::vector<float> dq(std::size_t(n) * k);
+                    const auto* pc = packed.payload.data();
+                    const auto* ps = packed.payload.data() + packed.scale_plane_offset;
+                    for (int r = 0; r < n; ++r)
+                        for (int i = 0; i < k; ++i) {
+                            const std::uint8_t byte = pc[std::size_t(r) * (k / 2) + i / 2];
+                            const unsigned code     = (i & 1) ? byte >> 4 : byte & 15;
+                            const unsigned sc = ps[ninfer::ops::common::nvfp4_scale_byte_offset(r, i / 16, k)];
+                            dq[std::size_t(r) * k + i] =
+                                ninfer::ops::common::nvfp4_tables.fp32[sc][code] / w.weight_scale;
+                        }
                     double worst = 0;
                     int worst_row = -1, worst_col = -1;
                     for (int c = 0; c < t; ++c)
@@ -67,7 +81,7 @@ int main() {
                                 std::uint32_t xb = std::uint32_t(x[std::size_t(c) * k + i]) << 16;
                                 float xf;
                                 std::memcpy(&xf, &xb, 4);
-                                ref += double(packed.dequant[std::size_t(r) * k + i]) * xf;
+                                ref += double(dq[std::size_t(r) * k + i]) * xf;
                             }
                             std::uint32_t yb = std::uint32_t(y[std::size_t(c) * n + r]) << 16;
                             float yf;

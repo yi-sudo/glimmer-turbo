@@ -53,3 +53,4 @@ target_link_libraries(glimmer_drafter_linear_topk_mid PRIVATE ninfer_ops ninfer_
 
 # K10: bit-identity hash probe for the Glimmer A16 routes at 1..16 columns.
 glimmer_linear(glimmer_k10_bitcmp ${_g}/k10_bitcmp.cpp)
+glimmer_linear(glimmer_k10_fused ${_g}/glimmer_k10_fused.cpp)
