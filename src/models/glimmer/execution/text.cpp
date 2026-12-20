@@ -13,6 +13,7 @@
 #include "ninfer/ops/sliding_window_attention.h"
 #include "ninfer/ops/embedding.h"
 #include "ninfer/ops/indexing.h"
+#include "ninfer/ops/glimmer_decode_linear.h"
 #include "ninfer/ops/linear.h"
 #include "ninfer/ops/residual_add.h"
 #include "ninfer/ops/rmsnorm.h"
@@ -254,10 +255,18 @@ TextRun::Projected TextRun::project_attention(const BlockParameters& block, std:
     Tensor gate  = projection.gate;
     Tensor key   = projection.key;
     Tensor value = record ? record->values.view({dim * kv, tokens}) : projection.value;
-    for (auto [weight, out] : {std::pair{&p.query, &query}, std::pair{&p.key, &key},
-                               std::pair{&p.gate, &gate}, std::pair{&p.value, &value}}) {
-        auto call = work.scope();
-        ops::linear(normalized, weight->weight, *out, weight->policy, work, cuda);
+    const Weight* const weights[]     = {&p.query.weight, &p.key.weight, &p.gate.weight,
+                                         &p.value.weight};
+    const ops::LinearPolicy policies[] = {p.query.policy, p.key.policy, p.gate.policy,
+                                          p.value.policy};
+    Tensor* const outputs[]            = {&query, &key, &gate, &value};
+    // 3..16 columns: the four projections in one launch (bit-identical to the separate calls).
+    if (!ops::glimmer_attention_projection(normalized, weights, policies, outputs, cuda)) {
+        for (auto [weight, out] : {std::pair{&p.query, &query}, std::pair{&p.key, &key},
+                                   std::pair{&p.gate, &gate}, std::pair{&p.value, &value}}) {
+            auto call = work.scope();
+            ops::linear(normalized, weight->weight, *out, weight->policy, work, cuda);
+        }
     }
     const auto results = workspace::text_attention_results(work, cfg, tokens);
     Projected out{results.normalized_query.view({dim, heads, tokens}),

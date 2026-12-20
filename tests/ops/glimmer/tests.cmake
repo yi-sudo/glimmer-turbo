@@ -59,3 +59,7 @@ ninfer_test_includes(glimmer_drafter_linear_topk_verify)
 ninfer_op_oracle_options(glimmer_drafter_linear_topk_verify)
 target_link_libraries(glimmer_drafter_linear_topk_verify PRIVATE ninfer_ops ninfer_op_test_support)
 glimmer_linear(glimmer_drafter_linear_swiglu_verify ${_g}/drafter_linear_swiglu_verify.cpp ${_l}/swiglu/runner.cpp)
+
+# K10: bit-identity hash probe for the Glimmer A16 routes at 1..16 columns.
+glimmer_linear(glimmer_k10_bitcmp ${_g}/k10_bitcmp.cpp)
+glimmer_linear(glimmer_k10_fused ${_g}/glimmer_k10_fused.cpp)

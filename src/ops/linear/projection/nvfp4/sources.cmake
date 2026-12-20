@@ -12,6 +12,7 @@ target_sources(ninfer_ops PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/glimmer/n202112_k6656.cu"
   "${CMAKE_CURRENT_LIST_DIR}/glimmer/n6656_k33280.cu"
   "${CMAKE_CURRENT_LIST_DIR}/glimmer/n1024_k6656.cu"
+  "${CMAKE_CURRENT_LIST_DIR}/glimmer/decode_linear.cu"
 )
 
 target_sources(ninfer_ops_non_rdc PRIVATE
