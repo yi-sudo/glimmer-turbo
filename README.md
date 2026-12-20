@@ -10,7 +10,7 @@ One RTX PRO 6000 Blackwell (96 GB), power-limited to 450 W. NVFP4 weights, DFlas
 5,000 output tokens per request (thinking included), coding prompts. Both stacks ran the same
 prompts on the same GPU.
 
-### Throughput, default reasoning effort (`xhigh`)
+### One RTX PRO 6000 Blackwell at 450 W, against Meta's reference stack
 
 | Concurrent requests | This repository (tok/s) | Meta reference: SGLang + DFlash-2 (tok/s) | Difference |
 |---|---|---|---|
@@ -19,9 +19,18 @@ prompts on the same GPU.
 | 8 | **1,133** | 694 | **+63%** |
 | 16 | **1,787** | being measured | |
 
-### Throughput, `low` reasoning effort
+### One RTX 5090 (32 GB, stock 575 W power limit)
 
-Being measured on the final build.
+| Concurrent requests | `xhigh` reasoning effort, the default (tok/s) | `low` reasoning effort (tok/s) |
+|---|---|---|
+| 1 | 245 | 429 |
+| 4 | 709 | 1,218 |
+| 8 | 1,238 | 1,953 |
+| 16 | 1,791 | **2,505** |
+
+Same build, same prompts, 5,000 output tokens per request, zero failed requests. At `xhigh` the
+5,000 tokens are almost all thinking; at `low` they are almost all code, where the drafter is
+accepted more often (4.8–5.8 tokens per decode step against 2.8–3.6).
 
 ### Everything else
 
@@ -38,13 +47,13 @@ Being measured on the final build.
 | Tool-call stress test, well-formed calls | 2,344 / 2,344 |
 | GPU memory with a 12 GiB prefix cache | 35 GB |
 
-### Quality against the reference: 787 paired items
+### Quality against the reference: 951 paired items
 
 Same weights, same prompts, both stacks; each item is compared as a pair.
 
-| Test | Items | Meta reference (2 runs) | This repository | Paired difference, 95% interval |
+| Test | Items | Meta reference (2 runs) | This repository | Paired difference in points, 95% interval |
 |---|---|---|---|---|
-| Coding: HumanEval, tests executed | 164 | 98.2% / 98.8% | 97.0% | −1.2 [−3.6, +1.2] |
+| Coding: HumanEval, tests executed (2 runs) | 164 | 98.2% / 98.8% | 97.0% / 98.2% | −1.2 [−3.6, +1.2] / 0.0 [−1.7, +1.7] |
 | Coding at `low` reasoning effort | 164 | 98.2% / 99.4% | 97.6% | −0.6 [−3.3, +2.1] |
 | Maths: GSM8K | 150 | 98.7% / 99.3% | 97.3% | −1.3 [−3.2, +0.5] |
 | Answers in the requested language, 8 languages | 160 | 98.1% / 98.8% | 98.1% | 0.0 [−2.5, +2.5] |
@@ -53,10 +62,9 @@ Same weights, same prompts, both stacks; each item is compared as a pair.
 | Tool calls | 15 | 100% / 100% | 100% | 0.0 |
 | Fact retrieval from 16k–128k-token prompts | 9 | 100% | 100% | 0.0 |
 | Multi-turn memory, 5 turns | 20 | 95% | 100% | +5.0 [−4.8, +14.8] |
-| Coding answers cut off at the 16,000-token limit | 164 | 2 / 1 | 4 | |
+| Coding answers cut off at the 16,000-token limit | 164 | 2 / 1 | 4 / 2 | |
 
 Every interval includes zero (McNemar p ≥ 0.5 on every row): no difference beyond run-to-run noise.
-The last row is the one place this run looks worse than the reference; a repeat run is in progress.
 
 Sampling: temperature 1.0, top-p 0.95, top-k 20, 16 concurrent requests, up to 16,000 tokens per
 answer, default reasoning effort unless noted. Code answers are executed against the official tests.
