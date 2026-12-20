@@ -50,3 +50,6 @@ add_executable(glimmer_drafter_linear_topk_mid ${_g}/drafter_linear_topk_mid.cpp
 ninfer_test_includes(glimmer_drafter_linear_topk_mid)
 ninfer_op_oracle_options(glimmer_drafter_linear_topk_mid)
 target_link_libraries(glimmer_drafter_linear_topk_mid PRIVATE ninfer_ops ninfer_op_test_support)
+
+# K10: bit-identity hash probe for the Glimmer A16 routes at 1..16 columns.
+glimmer_linear(glimmer_k10_bitcmp ${_g}/k10_bitcmp.cpp)
