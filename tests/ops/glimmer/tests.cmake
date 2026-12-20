@@ -58,3 +58,4 @@ add_executable(glimmer_drafter_linear_topk_verify ${_g}/drafter_linear_topk_veri
 ninfer_test_includes(glimmer_drafter_linear_topk_verify)
 ninfer_op_oracle_options(glimmer_drafter_linear_topk_verify)
 target_link_libraries(glimmer_drafter_linear_topk_verify PRIVATE ninfer_ops ninfer_op_test_support)
+glimmer_linear(glimmer_drafter_linear_swiglu_verify ${_g}/drafter_linear_swiglu_verify.cpp ${_l}/swiglu/runner.cpp)

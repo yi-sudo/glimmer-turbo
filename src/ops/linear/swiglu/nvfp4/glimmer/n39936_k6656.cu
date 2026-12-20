@@ -104,8 +104,14 @@ void launch_a16_split(const Nvfp4A16Operands& p, LinearBf16Output output, cudaSt
 void launch_large_a16(const Nvfp4A16Operands& p, LinearBf16Output output, cudaStream_t stream) {
     {
         using namespace glimmer_a16;
+        // Token tiles sized to the DFlash-2 drafting extents; one K pass per tile, so every
+        // tile choice accumulates in the same order.
         if (p.tokens <= 32) return launch_a16_split<R128T32<4>>(p, output, stream);
+        if (p.tokens <= 48) return launch_a16_split<HeadTn<48, 3>>(p, output, stream);
         if (p.tokens <= 64) return launch_a16_split<R128T64<1>>(p, output, stream);
+        if (p.tokens <= 80) return launch_a16_split<HeadTn<80, 3>>(p, output, stream);
+        if (p.tokens <= 96) return launch_a16_split<HeadTn<96, 3>>(p, output, stream);
+        if (p.tokens <= 112) return launch_a16_split<HeadTn<112, 2>>(p, output, stream);
         if (p.tokens <= 256) return launch_a16_split<R128T128<1>>(p, output, stream);
     }
     if (p.tokens <= 32)
