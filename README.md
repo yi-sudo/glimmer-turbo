@@ -38,7 +38,7 @@ Being measured on the final build.
 | Tool-call stress test, well-formed calls | 2,344 / 2,344 |
 | GPU memory with a 12 GiB prefix cache | 35 GB |
 
-### Quality against the reference: 807 paired items
+### Quality against the reference: 787 paired items
 
 Same weights, same prompts, both stacks; each item is compared as a pair.
 
