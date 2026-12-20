@@ -140,7 +140,10 @@ Every configuration key: [engine-docs/startup-configuration.md](engine-docs/star
 
 - Thinking cannot be switched off in this model. A request that asks for no thinking runs at `low`.
 - Images are supported, video is not.
-- top-k is capped at 20 (Meta's default is 64). We measured no quality effect.
+- top-k is capped at 20 (Meta's default is 64). Measured on Meta's own stack at top-k 64 over
+  31,510 generated tokens: the sampled token falls outside the 20 most likely in 0.08% of
+  positions (coding 0.01%, reasoning 0.03%, Chinese prose 0.14%, creative writing 0.20%), and
+  coding and maths scores are unchanged.
 - Tested on one GPU model only.
 - A dense 30B model reads all its weights at every step, so one request alone gets about
   230 tok/s. The throughput comes from running requests together.
