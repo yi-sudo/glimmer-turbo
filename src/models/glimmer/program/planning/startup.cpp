@@ -538,7 +538,10 @@ std::unique_ptr<SequencePlanImpl> build_sequence_candidate(const SequencePlannin
     impl->length_policy       = inputs.length_policy;
     impl->decode_routes       = std::make_shared<const speculative::DecodeGraphRoutes>(
         *impl->batch_execution, impl->speculative_backend, impl->draft_window,
-        inputs.target_widths);
+        inputs.target_widths,
+        // DFlash-2 drafts in the same graph as verification, so a narrow target width also gets a
+        // matching narrow draft block instead of paying for the full draft window.
+        impl->speculative_backend == SpeculativeBackend::DFlash2);
     impl->proposal_head                     = inputs.proposal_head;
     impl->features                          = inputs.features;
     impl->gpu_timing                        = inputs.gpu_timing;

@@ -33,8 +33,11 @@ struct RoundRoute {
 
 class DecodeGraphRoutes {
 public:
+    // With narrow_block_proposals a DFlash-2 catalog drafts only width - 1 columns on each target
+    // width instead of the full draft window (other backends ignore it).
     DecodeGraphRoutes(const BatchExecutionPlan&, SpeculativeBackend, std::uint32_t draft_window,
-                      std::span<const std::uint32_t> target_widths = {});
+                      std::span<const std::uint32_t> target_widths = {},
+                      bool narrow_block_proposals = false);
     [[nodiscard]] std::span<const RoundRoute> at(PhysicalBatchShape shape) const;
     [[nodiscard]] std::vector<std::uint32_t> target_widths() const;
     [[nodiscard]] RoundRoute select_route(PhysicalBatchShape, SpeculativeBackend,
