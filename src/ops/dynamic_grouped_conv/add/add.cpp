@@ -1,10 +1,11 @@
 #include "ninfer/ops/dynamic_grouped_conv.h"
 #include "ops/dynamic_grouped_conv/add/launch.h"
+#include "ops/dynamic_grouped_conv/add/glimmer_q8.h"
 #include "core/platform.h"
 
 namespace ninfer::ops::detail::dynamic_grouped_conv::add {
 namespace {
-Plan select_plan(int hidden, [[maybe_unused]] int input_rows, int width, int batch) {
+Plan select_plan(int hidden, int input_rows, int width, int batch) {
     const int columns = width * batch;
 #if NINFER_TARGET_SPARK
     if (hidden == 2048 && input_rows == 2048 && columns <= 16)
@@ -12,6 +13,8 @@ Plan select_plan(int hidden, [[maybe_unused]] int input_rows, int width, int bat
     if (hidden == 2048 && ((columns > 64 && columns <= 128) || columns > 192))
         return {Projection::SparkTma, 0, std::size_t(hidden) * columns * sizeof(std::uint16_t)};
 #endif
+    if (glimmer_q8_split_route(hidden, input_rows, columns))
+        return {Projection::GlimmerSplit, 0, std::size_t(hidden) * columns * sizeof(std::uint16_t)};
     return {columns <= 88 ? Projection::TiledMma : Projection::MmaK128, (columns - 1) / 8,
             std::size_t(hidden) * columns * sizeof(std::uint16_t)};
 }

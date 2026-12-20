@@ -34,8 +34,8 @@ constexpr std::int32_t kSides = 2;
 constexpr std::array<std::int32_t, 27> kLegacySampledRows{
     0,   7,   8,   15,  16,   17,   31,   32,   63,   64,   127,  128,  255, 256,
     319, 320, 639, 640, 1023, 1024, 2047, 2048, 2559, 2560, 4095, 4096, 5119};
-constexpr std::array<std::pair<int, int>, 6> kGraphCases{
-    {{3, 3}, {13, 5}, {11, 7}, {14, 6}, {15, 6}, {16, 8}}};
+constexpr std::array<std::pair<int, int>, 8> kGraphCases{
+    {{3, 3}, {13, 5}, {11, 7}, {14, 6}, {15, 6}, {16, 8}, {8, 16}, {9, 17}}};
 constexpr std::array<std::pair<int, int>, 4> kGraphCases2048{{{8, 1}, {8, 11}, {15, 6}, {8, 16}}};
 constexpr ReductionCriterion kCriterion{/*relative_l2=*/3.2e-3,
                                         /*gross_absolute=*/1.0e-3,
@@ -387,6 +387,11 @@ void add_linear_conv_add_cases(ninfer::test::OpSuite& suite) {
         } else {
             for (int width = 2; width <= 16; ++width)
                 for (int batch = 1; batch <= 8; ++batch) shapes.emplace_back(width, batch);
+            // Glimmer drafter split-K W8A16 routes up to 153 columns (ragged 96/128-column tiles).
+            // Above ~160 columns the fixture residual exceeds one BF16 ulp of the criterion with
+            // the previous route as well, so those extents are covered by graph-replay benches.
+            if (hidden == 6656)
+                shapes.insert(shapes.end(), {{8, 12}, {13, 9}, {8, 16}, {9, 17}});
         }
         std::vector<OpCase> cases;
         const std::string prefix = hidden == 2048   ? "linear_conv_add/h2048/k"
