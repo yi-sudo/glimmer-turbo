@@ -27,7 +27,7 @@ using namespace ninfer;
 
 namespace {
 
-constexpr std::int32_t kHidden    = 5120;
+std::int32_t kHidden              = 5120; // --hidden (6656 with --rows 39936: Glimmer)
 constexpr std::size_t kFlushBytes = 256ULL << 20;
 
 struct Options {
@@ -64,6 +64,8 @@ Options parse_options(int argc, char** argv) {
         };
         if (argument == "--rows") {
             options.gate_up_rows = bench::measurement::integer(next("--rows"));
+        } else if (argument == "--hidden") {
+            kHidden = bench::measurement::integer(next("--hidden"));
         } else if (argument == "--policy") {
             const std::string_view value = next("--policy");
             if (value == "a16") {
@@ -109,12 +111,13 @@ Options parse_options(int argc, char** argv) {
     if (options.warmup < 0 || options.repeat <= 0) {
         throw std::invalid_argument("--warmup must be nonnegative and --repeat positive");
     }
-    if (options.gate_up_rows != 34816
+    if (options.gate_up_rows == 39936 ? kHidden != 6656
+                                      : (kHidden != 5120 || (options.gate_up_rows != 34816
 #if NINFER_TARGET_RTX5090
-        && options.gate_up_rows != 28672
+                                                             && options.gate_up_rows != 28672
 #endif
-    )
-        throw std::invalid_argument("unsupported gate/up rows");
+                                                             )))
+        throw std::invalid_argument("unsupported gate/up rows / hidden");
     if (options.profile && options.t_sweep.size() != 1) {
         throw std::invalid_argument("--profile requires exactly one T");
     }

@@ -28,10 +28,11 @@ Nvfp4Launch select_a16(int tokens) {
     if (tokens <= 8) return nvfp4_linear_a16_sliced_k<Geometry, Small>;
     using namespace glimmer_a16;
     if (tokens <= 16) return nvfp4_linear_a16_sliced_k<Geometry, Nvfp4SlicedInstance<16, 8, 2>>;
-    if (tokens <= 32) return linear<Geometry, R128T32<8>>;
-    if (tokens <= 64) return linear<Geometry, R128T64<2>>;
-    if (tokens <= 128) return linear<Geometry, R128T128<2>>;
-    if (tokens <= 256) return linear<Geometry, R128T128<4>>;
+    // Drafter routes from the K8 sweep (linear bench, graph body timer, cold L2).
+    using T64K128S3  = Nvfp4A16SplitMmaSchedule<128, 64, 4, 2, 3, 3, 1, 128>;
+    using T128K128S3 = Nvfp4A16SplitMmaSchedule<128, 128, 4, 2, 2, 3, 1, 128>;
+    if (tokens <= 64 || (tokens > 128 && tokens <= 192)) return linear<Geometry, T64K128S3>;
+    if (tokens <= 256) return linear<Geometry, T128K128S3>;
     return nvfp4_linear_a16_mma<Geometry, Nvfp4A16MmaSchedule<64, 128, 64, 64, 16, 2, 2>>;
 }
 

@@ -1,6 +1,7 @@
 #include "ops/common/host/launch.h"
 #include "ops/dynamic_grouped_conv/add/launch.h"
 #include "ops/dynamic_grouped_conv/add/finish.cuh"
+#include "ops/dynamic_grouped_conv/add/glimmer_q8.h"
 #include "core/platform.h"
 #include "core/device.h"
 #include "ops/linear/kernels/q8/q8_schedule.cuh"
@@ -101,7 +102,9 @@ void launch(Plan plan, const Tensor& x, const Weight& weight, const Tensor& base
     const int hidden  = residual.ne[0];
     const Tensor flat = x.view({x.ne[0], tokens});
     Tensor result     = projected.view({hidden, tokens});
-    if (plan.projection == Projection::TiledMma)
+    if (plan.projection == Projection::GlimmerSplit)
+        launch_glimmer_q8_split(flat, weight, result, stream);
+    else if (plan.projection == Projection::TiledMma)
         select_tiled_projection(x.ne[0], plan.tile_index)(flat, weight, result, stream);
     else
         launch_q8_a16_mma_r64x32_t64_k128_a1(flat, weight, result, stream);

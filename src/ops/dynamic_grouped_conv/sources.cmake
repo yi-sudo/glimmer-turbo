@@ -4,7 +4,8 @@ target_sources(ninfer_ops PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/prepare/prepare.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/prepare/launch.cu"
   "${CMAKE_CURRENT_LIST_DIR}/add/add.cpp"
-  "${CMAKE_CURRENT_LIST_DIR}/add/launch.cu")
+  "${CMAKE_CURRENT_LIST_DIR}/add/launch.cu"
+  "${CMAKE_CURRENT_LIST_DIR}/add/glimmer_q8.cu")
 
 if(NINFER_TARGET STREQUAL "dgx_spark")
   target_sources(ninfer_ops_non_rdc PRIVATE "${CMAKE_CURRENT_LIST_DIR}/add/dgx_spark/launch.cu")

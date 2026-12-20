@@ -41,6 +41,7 @@ enum class Format : std::uint8_t {
     Q8Qgkv,
     Q8Qkv,
     Q8DFlash2Qkv,
+    Nvfp4Segmented,
     Q8Segmented,
     Bf16Segmented,
     Bf16,
@@ -156,6 +157,8 @@ Options parse_options(int argc, char** argv) {
                 options.format = Format::Q8DFlash2Qkv;
             else if (value == "q8-segmented")
                 options.format = Format::Q8Segmented;
+            else if (value == "nvfp4-segmented")
+                options.format = Format::Nvfp4Segmented;
             else if (value == "bf16-segmented")
                 options.format = Format::Bf16Segmented;
             else if (value == "bf16")
@@ -713,6 +716,14 @@ int main(int argc, char** argv) {
         }
         if (selected(options.format, Format::Q8DFlash2Qkv)) {
             run_q8_qkv(options, "q8-dflash2-qkv", 5120, flush, cuda, results);
+        }
+        if (options.format == Format::Nvfp4Segmented) {
+            std::string label = "nvfp4_n" + std::to_string(options.n) + "_k" +
+                                std::to_string(options.k);
+            for (int row : options.rows) label += "_" + std::to_string(row);
+            auto weight = bench::make_nvfp4_weight(options.n, options.k);
+            run_segmented(options, label.c_str(), options.k, options.n, options.rows, weight, flush,
+                          cuda, results, options.nvfp4_policy);
         }
         if (options.format == Format::Bf16Segmented || options.format == Format::Q8Segmented) {
             std::string label = options.format == Format::Bf16Segmented ? "bf16" : "q8";

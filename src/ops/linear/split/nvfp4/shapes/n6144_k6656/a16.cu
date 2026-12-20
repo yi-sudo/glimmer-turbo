@@ -79,14 +79,15 @@ void launch_a16(const Tensor& x, const Weight& weight, std::span<const Tensor> o
             launch_nvfp4_a16_split_mma<Nvfp4ScheduleInstance<Schedule, 6656>>(p, output, epilogue,
                                                                              stream);
         };
+        // Drafter routes from the K8 sweep (split bench, graph, cold L2): BK128 split-3 tiles.
+        using T64K128S3  = Nvfp4A16SplitMmaSchedule<128, 64, 4, 2, 3, 3, 1, 128>;
+        using T128K128S3 = Nvfp4A16SplitMmaSchedule<128, 128, 4, 2, 2, 3, 1, 128>;
         if (tokens <= 32)
             split.template operator()<R128T32<2>>();
-        else if (tokens <= 64)
-            split.template operator()<R128T64<2>>();
-        else if (tokens <= 128)
-            split.template operator()<R128T128<2>>();
+        else if (tokens <= 64 || (tokens > 128 && tokens <= 192))
+            split.template operator()<T64K128S3>();
         else
-            split.template operator()<R128T128<1>>();
+            split.template operator()<T128K128S3>();
         return;
     }
     {
