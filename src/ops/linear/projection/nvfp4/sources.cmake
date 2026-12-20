@@ -17,6 +17,7 @@ target_sources(ninfer_ops PRIVATE
 
 target_sources(ninfer_ops_non_rdc PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/nvfp4_a4_tma.cu"
+  "${CMAKE_CURRENT_LIST_DIR}/glimmer/a4_tma_prefill.cu"
 )
 
 if(NINFER_TARGET STREQUAL "dgx_spark")

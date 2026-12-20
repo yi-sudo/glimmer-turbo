@@ -42,6 +42,9 @@ struct ResourceReservation {
 inline constexpr runtime::KvPoolId kTextKvPool{0};
 inline constexpr runtime::KvPoolId kBackendKvPool{1};
 inline constexpr std::uint32_t kPrefillChunkAlignment     = 128;
+// Default prompt chunk. 2,048 rows run the prefill linear layers in fewer, fuller tiles than 1,024
+// (main box: +6-7% prefill tokens/s at 16k-64k; 3,072 is no faster). Chunking does not change results.
+inline constexpr std::uint32_t kDefaultPrefillChunk       = 2048;
 inline constexpr std::uint32_t kDFlashDecodeMaximumDrafts = 15;
 inline constexpr std::uint32_t kDFlashDecodeMaximumWidth  = kDFlashDecodeMaximumDrafts + 1;
 

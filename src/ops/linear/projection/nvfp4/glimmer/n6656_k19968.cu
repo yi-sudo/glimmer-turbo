@@ -6,6 +6,7 @@
 #include "ops/linear/kernels/nvfp4/nvfp4_instances.cuh"
 #include "ops/linear/projection/nvfp4/glimmer/c1_rowtile.cuh"
 #include "ops/linear/projection/nvfp4/glimmer/a4_split_routes.cuh"
+#include "ops/linear/projection/nvfp4/glimmer/a4_tma_prefill.h"
 
 namespace ninfer::ops::detail {
 namespace {
@@ -43,6 +44,8 @@ void launch_a16(const Tensor& x, const Weight& w, Tensor& y, cudaStream_t stream
 }
 
 Nvfp4A4Route select_a4(std::int32_t tokens) {
+    // Prefill chunks: TMA A4 MMA (bit-identical to the generic route; see a4_tma_prefill.h).
+    if (tokens >= glimmer_a4_prefill::kMinTokens) return glimmer_a4_prefill::down_route();
     // 97..128 and 193..512 columns (measured faster with the official bench; other ranges keep the
     // generic routes): pipelined A4 MMA with K split over a 2- or 3-CTA cluster (only 52..104 row
     // blocks of 64..128 rows), partial sums combined in fixed rank order: deterministic and
