@@ -44,6 +44,9 @@ LinearTopKPlan select_topk_nvfp4_n202112_k6656(int columns) {
     using namespace glimmer_a16;
     if (columns <= 32) return {run_split<R128T32<2>>, 128, 0};
     if (columns <= 64) return {run_split<R128T64<1>>, 128, 0};
+    if (columns <= 80) return {run_split<HeadTn<80, 3>>, 128, 0};
+    if (columns <= 96) return {run_split<HeadTn<96, 3>>, 128, 0};
+    if (columns <= 112) return {run_split<HeadTn<112, 2>>, 128, 0};
     if (columns <= 256) return {run_split<R128T128<1>>, 128, 0};
     return {run<T128>, T128::kBlockRows, window};
 }

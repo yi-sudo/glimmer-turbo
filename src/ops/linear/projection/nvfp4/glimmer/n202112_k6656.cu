@@ -30,6 +30,9 @@ Nvfp4Launch select_a16(int tokens) {
     if (tokens <= 16) return nvfp4_linear_a16_sliced_k<Geometry, Nvfp4SlicedInstance<16, 8, 2>>;
     if (tokens <= 32) return linear<Geometry, R128T32<2>>;
     if (tokens <= 64) return linear<Geometry, R128T64<1>>;
+    if (tokens <= 80) return linear<Geometry, HeadTn<80, 3>>;
+    if (tokens <= 96) return linear<Geometry, HeadTn<96, 3>>;
+    if (tokens <= 112) return linear<Geometry, HeadTn<112, 2>>;
     if (tokens <= 256) return linear<Geometry, R128T128<1>>;
     return nvfp4_linear_a16_mma<Geometry, Nvfp4A16MmaSchedule<64, 128, 64, 64, 16, 2, 2>>;
 }

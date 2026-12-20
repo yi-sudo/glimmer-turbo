@@ -28,8 +28,11 @@ Nvfp4Launch select_a16(int tokens) {
     if (tokens <= 8) return nvfp4_linear_a16_sliced_k<Geometry, Small>;
     using namespace glimmer_a16;
     if (tokens <= 32) return linear<Geometry, R128T32<2>>;
-    if (tokens <= 64) return linear<Geometry, R128T64<2>>;
-    if (tokens <= 128) return linear<Geometry, R128T64<1>>;
+    if (tokens <= 48) return linear<Geometry, R128Tn<48, 4>>;
+    if (tokens <= 64) return linear<Geometry, R128Tn<64, 3>>;
+    if (tokens <= 96) return linear<Geometry, R128T96<3>>;
+    if (tokens <= 128) return linear<Geometry, R128T128K64<3>>;
+    if (tokens <= 192) return linear<Geometry, R128T64<1>>;
     if (tokens <= 256) return linear<Geometry, R128T128<1>>;
     // Prefill chunks.
     if (tokens <= 512) return linear<Geometry, R128T64<2>>;
