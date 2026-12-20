@@ -38,19 +38,40 @@ Being measured on the final build.
 | Tool-call stress test, well-formed calls | 2,344 / 2,344 |
 | GPU memory with a 12 GiB prefix cache | 35 GB |
 
-### Quality against the reference
+### Quality against the reference: 807 paired items
 
 Same weights, same prompts, both stacks; each item is compared as a pair.
 
-The table for the final build is being generated (626 paired items: coding, maths, 8 languages,
-JSON and tool calls, long context, multi-turn memory).
+| Test | Items | Meta reference (2 runs) | This repository | Paired difference, 95% interval |
+|---|---|---|---|---|
+| Coding: HumanEval, tests executed | 164 | 98.2% / 98.8% | 97.0% | −1.2 [−3.6, +1.2] |
+| Coding at `low` reasoning effort | 164 | 98.2% / 99.4% | 97.6% | −0.6 [−3.3, +2.1] |
+| Maths: GSM8K | 150 | 98.7% / 99.3% | 97.3% | −1.3 [−3.2, +0.5] |
+| Answers in the requested language, 8 languages | 160 | 98.1% / 98.8% | 98.1% | 0.0 [−2.5, +2.5] |
+| Traditional Chinese with no Simplified characters | 80 | 98.8% / 97.5% | 98.8% | 0.0 [−3.5, +3.5] |
+| JSON that validates against the schema | 25 | 100% / 100% | 100% | 0.0 |
+| Tool calls | 15 | 100% / 100% | 100% | 0.0 |
+| Fact retrieval from 16k–128k-token prompts | 9 | 100% | 100% | 0.0 |
+| Multi-turn memory, 5 turns | 20 | 95% | 100% | +5.0 [−4.8, +14.8] |
+| Coding answers cut off at the 16,000-token limit | 164 | 2 / 1 | 4 | |
+
+Every interval includes zero (McNemar p ≥ 0.5 on every row): no difference beyond run-to-run noise.
+The last row is the one place this run looks worse than the reference; a repeat run is in progress.
 
 Sampling: temperature 1.0, top-p 0.95, top-k 20, 16 concurrent requests, up to 16,000 tokens per
 answer, default reasoning effort unless noted. Code answers are executed against the official tests.
 
 ## Quick start
 
-1. Build the engine: see [README.ninfer.md](README.ninfer.md).
+1. Build. Linux x86-64 with an RTX 50-series or RTX PRO Blackwell GPU, a CUDA 13 toolkit,
+   CMake 3.28+, Ninja and a C++20 compiler. Libraries: libjpeg, FFmpeg (`libavformat`,
+   `libavcodec`, `libavutil`, `libswscale`), hwloc 2.5+, liburing 2.5+, libcurl 7.85+.
+
+   ```bash
+   cmake --preset rtx5090-release
+   cmake --build build/rtx5090-release -j
+   ```
+
 2. Convert Meta's published weights (the result is about 20 GiB):
 
    ```bash
@@ -90,10 +111,11 @@ answer, default reasoning effort unless noted. Code answers are executed against
    model_id = "muse-glimmer-1.5-30b"
    ```
 
-4. Run `ninfer-serve --config glimmer.toml` and point any OpenAI or Anthropic client at the port.
+4. Run `build/rtx5090-release/apps/ninfer-serve --config glimmer.toml` and point any OpenAI or Anthropic client at the port.
    It needs about 35 GB of GPU memory with this configuration.
 
-More detail: [docs/weight-conversion.md](docs/weight-conversion.md).
+Conversion details: [engine-docs/weight-conversion.md](engine-docs/weight-conversion.md#muse-glimmer-15).
+Every configuration key: [engine-docs/startup-configuration.md](engine-docs/startup-configuration.md).
 
 ## What this repository adds to the engine
 
@@ -120,5 +142,7 @@ More detail: [docs/weight-conversion.md](docs/weight-conversion.md).
 Apache-2.0, see [LICENSE](LICENSE).
 
 - Engine: [NInfer](https://github.com/Neroued/ninfer) by Neroued (Apache-2.0). This repository
-  starts from its source at commit `10fed7e8` and adds the work listed above.
+  starts from its source at commit `10fed7e8` and adds the work listed above. `engine-docs/` is
+  the engine's own reference documentation; the engine can run other models, but this repository
+  tunes, tests and measures Muse Glimmer 1.5 only.
 - Model: Muse Glimmer 1.5 by Meta (Apache-2.0). This project is not affiliated with Meta.

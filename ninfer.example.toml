@@ -1,5 +1,5 @@
 # Complete NInfer startup configuration reference.
-# Schema and behavior: docs/startup-configuration.md.
+# Schema and behavior: engine-docs/startup-configuration.md.
 # Copy this file and adjust the model path for local use.
 # Focused deployment examples: examples/configs/.
 # All configurable fields are listed; mutually exclusive alternatives are commented out.
@@ -100,10 +100,10 @@ kind = "none" # none / grammar / json_object / json_schema / regex / choice
 
 # Startup configuration is displayed automatically through the info-level log.
 # Command-line controls are not file fields: --config, --help, --clear-stops.
-# Environment controls: docs/startup-configuration.md#environment-controls.
+# Environment controls: engine-docs/startup-configuration.md#environment-controls.
 
 # Distributed execution-group example. Keep disabled for local CLI/serve execution.
-# Deployment instructions: docs/startup-configuration.md#distributed-deployment.
+# Deployment instructions: engine-docs/startup-configuration.md#distributed-deployment.
 # Worker and artifact paths are absolute paths on each node. Control port 0 selects a free port.
 # Build both nodes with NINFER_ENABLE_DISTRIBUTED=ON, NCCL and libibverbs development libraries.
 # Launch CLI/Serve on node 0; two-rank Spark groups prefer Native communication.
